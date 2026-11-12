@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 
+from .core_backend import CoreBackend
 from . import scale
 from .backends import LearnedReferenceBackend, PeTTaChainerBackend, PriorBackend, ReferenceBackend
 from .game import GameConfig, run_game
@@ -17,7 +18,7 @@ def main(argv=None):
     run.add_argument("--cycle", choices=("timed", "untimed"), default="timed", help="stage 3: the fuel loop through time or within a period")
     run.add_argument(
         "--backend",
-        choices=("reference", "learned-reference", "local", "prior", "pettachainer", "nars", "problog"),
+        choices=("core", "reference", "learned-reference", "local", "prior", "pettachainer", "nars", "problog"),
         default="reference",
         help="local: stage scale only; nars, learned-reference: stages 1-3",
     )
@@ -64,6 +65,7 @@ def main(argv=None):
     on_round = (lambda record: print(json.dumps(record), flush=True)) if args.stream else None
     if args.stage == "scale":
         backend = {
+            "core": lambda: CoreBackend(scale),
             "reference": lambda: ReferenceBackend(scale.Knowledge),
             "local": lambda: ReferenceBackend(lambda network, rates: scale.Knowledge(network, rates, local=True), "local"),
             "prior": PriorBackend,
@@ -80,10 +82,14 @@ def main(argv=None):
             args.budget,
             args.steps_per_query,
         )
-        print(json.dumps(scale.run_game(config, backend, on_round=on_round)), flush=True)
+        try:
+            print(json.dumps(scale.run_game(config, backend, on_round=on_round)), flush=True)
+        finally:
+            if isinstance(backend, CoreBackend): backend.close()
         return
     learned = args.learned_rules
     backend = {
+        "core": lambda: CoreBackend(learned=learned),
         "reference": ReferenceBackend,
         "learned-reference": LearnedReferenceBackend,
         "prior": PriorBackend,
@@ -103,7 +109,10 @@ def main(argv=None):
         int(args.stage),
         args.cycle,
     )
-    print(json.dumps({**run_game(config, backend, on_round=on_round), "learned_rules": learned}), flush=True)
+    try:
+        print(json.dumps({**run_game(config, backend, on_round=on_round), "learned_rules": learned}), flush=True)
+    finally:
+        if isinstance(backend, CoreBackend): backend.close()
 
 
 if __name__ == "__main__":

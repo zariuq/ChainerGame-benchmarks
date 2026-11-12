@@ -1,0 +1,293 @@
+{
+ "pettachainer_path": null,
+ "records": [
+  {
+   "type": "run-summary",
+   "backend": "core",
+   "stage": "scale",
+   "seed": 1,
+   "zones": 1,
+   "regions": 3,
+   "routes": 2,
+   "tiers": 2,
+   "fanout": 2,
+   "sensors": 2,
+   "window": 8,
+   "history": 1,
+   "rounds": 1,
+   "budget": null,
+   "steps_per_query": null,
+   "queries_per_round": 10.0,
+   "hidden_per_period": 22,
+   "observed_per_period": 30,
+   "setup_statements": 104,
+   "statements": 111,
+   "setup_seconds": 0.007,
+   "seconds": 0.029,
+   "ms_per_query": 2.9,
+   "peak_rss_mb": 22.7,
+   "keys": 10,
+   "coverage": 1.0,
+   "brier": 0.09362438294593431,
+   "log_loss": 0.355408908122368,
+   "posterior_brier": 0.09362438294593432,
+   "posterior_log_loss": 0.355408908122368,
+   "posterior_error": 2.0122792321330962e-17,
+   "kinds": {
+    "blocked": {
+     "keys": 6,
+     "coverage": 1.0,
+     "brier": 0.15410653097913288,
+     "log_loss": 0.5588453281552372,
+     "posterior_brier": 0.15410653097913288,
+     "posterior_log_loss": 0.5588453281552372,
+     "posterior_error": 2.0816681711721685e-17
+    },
+    "front": {
+     "keys": 1,
+     "coverage": 1.0,
+     "brier": 0.0012353785876675046,
+     "log_loss": 0.03578050838556341,
+     "posterior_brier": 0.0012353785876675055,
+     "posterior_log_loss": 0.03578050838556341,
+     "posterior_error": 1.3877787807814457e-17
+    },
+    "storm": {
+     "keys": 3,
+     "coverage": 1.0,
+     "brier": 0.0034564216656261157,
+     "log_loss": 0.055078867968897625,
+     "posterior_brier": 0.0034564216656261157,
+     "posterior_log_loss": 0.055078867968897625,
+     "posterior_error": 2.0816681711721685e-17
+    }
+   },
+   "core_rounds": [
+    {
+     "round": "t1",
+     "seconds": 0.028928915999131277,
+     "queries": [
+      {
+       "answer": "(answer (STV 0.05175491419178913 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 6,
+       "memo_entries": 48,
+       "query": "(Blocked__k1 t1)",
+       "readings": 48,
+       "route_tests": 56,
+       "seconds": 0.024044015,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.05175491419178913,
+         1.0
+        ]
+       ]
+      },
+      {
+       "answer": "(answer (STV 0.05175491419178913 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 6,
+       "memo_entries": 48,
+       "query": "(Blocked__k2 t1)",
+       "readings": 48,
+       "route_tests": 56,
+       "seconds": 0.000444117,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.05175491419178913,
+         1.0
+        ]
+       ]
+      },
+      {
+       "answer": "(answer (STV 0.04638909285144467 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 6,
+       "memo_entries": 48,
+       "query": "(Blocked__k3 t1)",
+       "readings": 48,
+       "route_tests": 56,
+       "seconds": 0.000527777,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.04638909285144467,
+         1.0
+        ]
+       ]
+      },
+      {
+       "answer": "(answer (STV 0.04638909285144467 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 6,
+       "memo_entries": 48,
+       "query": "(Blocked__k4 t1)",
+       "readings": 48,
+       "route_tests": 56,
+       "seconds": 0.000416888,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.04638909285144467,
+         1.0
+        ]
+       ]
+      },
+      {
+       "answer": "(answer (STV 0.062274928424398295 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 6,
+       "memo_entries": 48,
+       "query": "(Blocked__k5 t1)",
+       "readings": 48,
+       "route_tests": 56,
+       "seconds": 0.000524087,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.062274928424398295,
+         1.0
+        ]
+       ]
+      },
+      {
+       "answer": "(answer (STV 0.062274928424398295 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 6,
+       "memo_entries": 48,
+       "query": "(Blocked__k6 t1)",
+       "readings": 48,
+       "route_tests": 56,
+       "seconds": 0.000414657,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.062274928424398295,
+         1.0
+        ]
+       ]
+      },
+      {
+       "answer": "(answer (STV 0.03514795282327983 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 4,
+       "memo_entries": 48,
+       "query": "(Front__z1 t1)",
+       "readings": 48,
+       "route_tests": 54,
+       "seconds": 0.000303298,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.03514795282327983,
+         1.0
+        ]
+       ]
+      },
+      {
+       "answer": "(answer (STV 0.0282531353140119 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 5,
+       "memo_entries": 48,
+       "query": "(Storm__g1 t1)",
+       "readings": 48,
+       "route_tests": 55,
+       "seconds": 0.000307949,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.0282531353140119,
+         1.0
+        ]
+       ]
+      },
+      {
+       "answer": "(answer (STV 0.044294845544445044 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 5,
+       "memo_entries": 48,
+       "query": "(Storm__g2 t1)",
+       "readings": 48,
+       "route_tests": 55,
+       "seconds": 0.000313788,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.044294845544445044,
+         1.0
+        ]
+       ]
+      },
+      {
+       "answer": "(answer (STV 0.08722953628215753 1.0) ())",
+       "confidence_bounds": null,
+       "hits": 0,
+       "incomplete": false,
+       "kept_entries": 380,
+       "max_depth": 5,
+       "memo_entries": 48,
+       "query": "(Storm__g3 t1)",
+       "readings": 48,
+       "route_tests": 55,
+       "seconds": 0.000305368,
+       "strength_bounds": null,
+       "tell_count": 163,
+       "tvs": [
+        [
+         0.08722953628215753,
+         1.0
+        ]
+       ]
+      }
+     ],
+     "failed": null,
+     "peak_mb": 17.08984375
+    }
+   ],
+   "core_failures": 0,
+   "core_peak_mb": 17.08984375,
+   "core_encoding": "per-node predicates and flat explicit time indices; class -> feature; initial empirical class rates",
+   "core_budget": null,
+   "size": "s",
+   "wall_seconds": 0.1
+  }
+ ]
+}

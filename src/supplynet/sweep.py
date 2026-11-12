@@ -58,7 +58,7 @@ def _run(job: dict, args) -> dict:
     started = time.perf_counter()
     try:
         done = subprocess.run(
-            command, env=env, capture_output=True, text=True, timeout=args.timeout, preexec_fn=_limit(args.memory_kb)
+            command, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=args.timeout, preexec_fn=_limit(args.memory_kb)
         )
         lines = [line for line in done.stdout.splitlines() if line.startswith("{")]
         result = json.loads(lines[-1]) if done.returncode == 0 and lines else {"failed": done.returncode, "stderr": done.stderr[-2000:]}
@@ -74,8 +74,8 @@ def run(args) -> None:
         if size in seeds:
             seeds[size] = [int(seed) for seed in values.split(",")]
     steps = [float(value) for value in args.steps_per_query.split(",")]
-    jobs = [{"backend": b, "size": s, "seed": n, "steps_per_query": None} for s, ns in seeds.items() for n in ns for b in BASELINES]
-    jobs += [{"backend": "pettachainer", "size": s, "seed": n, "steps_per_query": q} for s, ns in seeds.items() for n in ns for q in steps]
+    jobs = [{"backend": b, "size": s, "seed": n, "steps_per_query": None} for s, ns in seeds.items() for n in ns for b in (() if args.no_baselines else BASELINES)]
+    jobs += [{"backend": args.backend, "size": s, "seed": n, "steps_per_query": q} for s, ns in seeds.items() for n in ns for q in ([None] if args.backend == "core" else steps)]
     # Largest first, so the longest runs do not start last.
     jobs.sort(key=lambda job: (list(SIZES).index(job["size"]), job["steps_per_query"] or 0), reverse=True)
     out = Path(args.out)
@@ -121,13 +121,13 @@ def report(records: list[dict]) -> str:
             runs = group(size, "pettachainer", spq)
             cells.append(f"{_mean(runs, 'posterior_error'):.3f} ({_mean(runs, 'coverage'):.2f})" if runs else "")
         lines.append(f"| {_number(spq)} | " + " | ".join(cells) + " |")
-    for backend in ("local", "prior"):
+    for backend in ("core", "local", "prior"):
         cells = [f"{_mean(runs, 'posterior_error'):.3f}" if (runs := group(size, backend)) else "" for size in sizes]
         lines.append(f"| {backend} | " + " | ".join(cells) + " |")
     lines += ["", "Per size: every run, mean over seeds; Brier against the exact posterior's.", ""]
     lines += ["| size | steps/query | error | coverage | Brier | exact Brier | ms/query | setup s | peak MB |", "|---" * 9 + "|"]
     for size in sizes:
-        for label, runs in [(_number(spq), group(size, "pettachainer", spq)) for spq in steps] + [(b, group(size, b)) for b in ("local", "prior")]:
+        for label, runs in [(_number(spq), group(size, "pettachainer", spq)) for spq in steps] + [(b, group(size, b)) for b in ("core", "local", "prior")]:
             if runs:
                 lines.append(
                     f"| {size} | {label} | {_mean(runs, 'posterior_error'):.3f} | {_mean(runs, 'coverage'):.2f} | {_mean(runs, 'brier'):.3f} | "
@@ -186,7 +186,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="supplynet.sweep")
     sub = parser.add_subparsers(dest="command", required=True)
     grid = sub.add_parser("run", help="run the grid in parallel and write JSON")
-    grid.add_argument("--pettachainer-path", required=True)
+    grid.add_argument("--backend", choices=("pettachainer", "core"), default="pettachainer")
+    grid.add_argument("--no-baselines", action="store_true")
+    grid.add_argument("--pettachainer-path")
     grid.add_argument("--out", required=True)
     grid.add_argument("--sizes", default="s,m,l,xl")
     grid.add_argument("--seeds", default="1,2")
@@ -204,6 +206,8 @@ def main(argv=None):
     show.add_argument("path")
     args = parser.parse_args(argv)
     if args.command == "run":
+        if args.backend == "pettachainer" and not args.pettachainer_path:
+            parser.error("--pettachainer-path is required for pettachainer")
         run(args)
     else:
         print(report(json.loads(Path(args.path).read_text())["records"]))

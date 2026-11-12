@@ -1,0 +1,19 @@
+[1/1 0s] core s seed 1 spq None: error 0.000 coverage 1.00 (0.1s)
+Error to the exact posterior (coverage in brackets), mean over seeds:
+
+| steps/query | s |
+|---|---|
+| core | 0.000 |
+| local |  |
+| prior |  |
+
+Per size: every run, mean over seeds; Brier against the exact posterior's.
+
+| size | steps/query | error | coverage | Brier | exact Brier | ms/query | setup s | peak MB |
+|---|---|---|---|---|---|---|---|---|
+| s | core | 0.000 | 1.00 | 0.094 | 0.094 | 2.9 | 0.0 | 23 |
+
+Sizes:
+
+- s: zones 1, regions 3, routes 2, tiers 2, fanout 2, sensors 2; 22 hidden and 30 observed nodes per period, 10 queries per round, 104 statements at setup, 111 at the end
+{"type": "run-summary", "backend": "Core (pln-core r16)", "seed": 1, "size": "s", "steps_per_query": 4.0, "history": 1, "rounds": 1, "nodes": 4, "sources": ["s1:expert", "s2:crowd", "s3:optimist", "s4:contrarian", "s5:echo"], "setup_seconds": 0.001, "seconds": 0.011, "seconds_per_round": 0.0111, "max_rss_mb": 18.8, "keys": 4, "coverage": 1.0, "brier": 0.4818318286316128, "log_loss": 1.2593163008140593, "posterior_brier": 0.038670318675737184, "posterior_log_loss": 0.14660031058305295, "posterior_error": 0.640587651970479, "kinds": {"component": {"keys": 2, "coverage": 1.0, "brier": 0.3885912603117595, "log_loss": 1.0972517208941202, "posterior_brier": 0.07654419710953156, "posterior_log_loss": 0.2675806652589139, "posterior_error": 0.5481850049195228}, "system": {"keys": 2, "coverage": 1.0, "brier": 0.575072396951466, "log_loss": 1.4213808807339987, "posterior_brier": 0.0007964402419428048, "posterior_log_loss": 0.025619955907192, "posterior_error": 0.732990299021435}}, "groups": {"agreed": {"keys": 1, "coverage": 1.0, "brier": 0.015370539050173986, "log_loss": 0.1323640491899499, "posterior_brier": 0.15136401014130685, "posterior_log_loss": 0.492748796948076, "posterior_error": 0.26507730094473025}, "contested": {"keys": 3, "coverage": 1.0, "brier": 0.637318925158759, "log_loss": 1.634967051355429, "posterior_brier": 0.001105754853880626, "posterior_log_loss": 0.031217481794711923, "posterior_error": 0.7657577689790619}}, "core_rounds": [{"round": "t1", "seconds": 0.010853965010028332, "queries": [{"answer": "(answer (STV 0.8728184127144346 0.16380018038230745) ((Up c1 t1)))", "confidence_bounds": null, "hits": 6, "incomplete": false, "kept_entries": 120, "max_depth": 4, "memo_entries": 20, "query": "(Up c1 t1)", "readings": 20, "route_tests": 46, "seconds": 0.007986712, "strength_bounds": null, "tell_count": 32, "tvs": [[0.8728184127144346, 0.16380018038230745]]}, {"answer": "(answer (STV 0.8760220219144788 0.12718683465419592) ((Up c2 t1)))", "confidence_bounds": null, "hits": 4, "incomplete": false, "kept_entries": 120, "max_depth": 4, "memo_entries": 20, "query": "(Up c2 t1)", "readings": 20, "route_tests": 46, "seconds": 7.9699e-05, "strength_bounds": null, "tell_count": 32, "tvs": [[0.8760220219144788, 0.12718683465419592]]}, {"answer": "(answer (STV 0.7440050801840353 0.08191779757214675) ((Up w1 t1) (Up c1 t1) (Up c2 t1)))", "confidence_bounds": null, "hits": 8, "incomplete": false, "kept_entries": 120, "max_depth": 4, "memo_entries": 21, "query": "(Up w1 t1)", "readings": 21, "route_tests": 55, "seconds": 0.000168049, "strength_bounds": null, "tell_count": 32, "tvs": [[0.7440050801840353, 0.08191779757214675]]}, {"answer": "(answer (STV 0.7723996598674026 0.08096627582626147) ((Up w2 t1) (Up c1 t1) (Up c2 t1)))", "confidence_bounds": null, "hits": 7, "incomplete": false, "kept_entries": 120, "max_depth": 4, "memo_entries": 22, "query": "(Up w2 t1)", "readings": 22, "route_tests": 55, "seconds": 0.000159789, "strength_bounds": null, "tell_count": 32, "tvs": [[0.7723996598674026, 0.08096627582626147]]}], "failed": null, "peak_mb": 6.30859375}], "core_failures": 0, "core_peak_mb": 6.30859375, "core_encoding": "per-node predicates and flat explicit time indices; class -> feature; initial empirical class rates", "core_budget": null}

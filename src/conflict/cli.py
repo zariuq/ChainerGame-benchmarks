@@ -17,10 +17,13 @@ from .world import SIZES
 
 PROBLOG = ("problog-naive", "problog-oracle", "problog-learned")
 NARS = ("nars-raw", "nars-sources")
-BACKENDS = (*REFERENCES, "pln-raw", "pln-sources", "pln-stated", "pln-given", "pln-reliable", "pln-likelihood", *PROBLOG, *NARS)
+BACKENDS = ("core", *REFERENCES, "pln-raw", "pln-sources", "pln-stated", "pln-given", "pln-reliable", "pln-likelihood", *PROBLOG, *NARS)
 
 
 def _backend(args):
+    if args.backend == "core":
+        from .core_backend import ConflictCoreBackend
+        return ConflictCoreBackend()
     if args.backend in REFERENCES:
         return ReferenceBackend(args.backend)
     if args.backend.startswith("pln-"):
@@ -37,7 +40,11 @@ def _backend(args):
 def _run(args) -> None:
     config = GameConfig(args.seed, args.size, args.history, args.rounds, args.steps_per_query)
     on_round = (lambda record: print(json.dumps(record), flush=True)) if args.stream else None
-    print(json.dumps(run_game(config, _backend(args), on_round=on_round)), flush=True)
+    backend = _backend(args)
+    try:
+        print(json.dumps(run_game(config, backend, on_round=on_round)), flush=True)
+    finally:
+        if args.backend == "core": backend.close()
 
 
 BUDGETED = ("pln-", "nars-")
