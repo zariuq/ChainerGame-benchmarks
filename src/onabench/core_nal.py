@@ -12,6 +12,8 @@ def ask(stmt):return '!'+sexp(['ask',stmt])
 
 def cases():
  d={}
+ # Only the declarative question precedes the goal/operation test.
+ d['circus']=[rule('tent',['Close','circus','$t'],['Seen','tent','$t']),rule('lion',['Close','circus','$t'],['Seen','lion','$t']),rule('left',['And',['Close','circus','$t'],['Act','left','$t']],['Close','cinema',['Next','$t']]),fact('seen','Seen','tent','now'),ask(['Close','circus','now'])]
  d['penguin']=[fact('p','Penguin','pingu'),fact('s','Raven','sam'),rule('exception',['Penguin','$x'],['Not',['Fly','$x']]),rule('rb',['Raven','$x'],['Bird','$x']),rule('pb',['Penguin','$x'],['Bird','$x']),rule('bf',['Bird','$x'],['Fly','$x']),ask(['Fly','sam']),ask(['Fly','pingu'])]
  d['asthma2']=[rule('stress',['Stressed','$x'],['Smokes','$x'],c=.99),rule('friend',['And',['Smokes','$y'],['Friend','$y','$x']],['Smokes','$x']),rule('asthma',['Smokes','$x'],['Asthma','$x']),fact('smokes','Smokes','angelika'),fact('f1','Friend','angelika','jonas'),fact('f2','Friend','jonas','angelika'),ask(['Asthma','jonas']),ask(['Asthma','angelika']),fact('stressj','Stressed','jonas'),ask(['Asthma','jonas']),ask(['Asthma','angelika'])]
  d['smokes']=[rule('cancer',['Smokes','$x'],['Cancerous','$x'],s=.6),rule('f1',['And',['Smokes','$y'],['Friend','$x','$y']],['Smokes','$x']),rule('f2',['And',['Smokes','$y'],['Friend','$y','$x']],['Smokes','$x'])]+[fact('friend'+str(i),'Friend',a,b,s=s) for i,(a,b,s) in enumerate([('Anna','Bob',1),('Anna','Edward',1),('Anna','Frank',1),('Edward','Frank',1),('Gary','Helen',1),('Gary','Frank',0)])]+[fact('a','Smokes','Anna'),fact('e','Smokes','Edward')]+[ask(['Cancerous',x]) for x in ['Edward','Anna','Bob','Frank','Gary','Helen','$who']]
