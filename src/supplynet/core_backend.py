@@ -1,12 +1,18 @@
-"""Round-16 core over a Unix socket; no Python inference or search budget.
+"""Rust local-model core over its JSON session protocol; no Python inference.
 Run the parent harness through bench/capped. Its child inherits the admission
-scope, memory limit, DISPLAY removal and closed stdin. Explicit NextPeriod facts bind the predecessor in timed rules.
+scope, memory limit and DISPLAY removal; stdin carries only protocol commands.
+Explicit NextPeriod facts bind the predecessor in timed rules.
 """
 from __future__ import annotations
-import collections,json,os,pathlib,re,socket,subprocess,tempfile,time
+import collections,json,os,pathlib,re,select,subprocess,tempfile,time
 from . import metta
 
-NAME = 'Core (pln-core r16)'
+NAME = 'Core (pln-core local-model)'
+
+# Match the Rust core's evidence constant: n = K*c/(1-c). Each learned
+# branch starts with one case at strength 0.5, independent of PeTTa's prior.
+EVIDENCE_K = 800
+LEARNED_PRIOR = f'(CTV (STV 0.5 {1 / (EVIDENCE_K + 1)}) (STV 0.5 {1 / (EVIDENCE_K + 1)}))'
 
 def parse(s):
     tokens=iter(re.findall(r'\(|\)|[^\s()]+',s))
@@ -38,26 +44,30 @@ class CoreSession:
         self.tmp=tempfile.TemporaryDirectory(prefix='pln-core-r16-')
         self.artifacts=pathlib.Path(os.environ.get('CORE_ARTIFACTS',self.tmp.name));self.artifacts.mkdir(parents=True,exist_ok=True)
         self.log=(self.artifacts/'input.metta').open('w')
-        self.start()
+        try:self.start()
+        except Exception:
+            self.close();raise
     def start(self):
-        path=str(pathlib.Path(self.tmp.name)/'core.sock')
-        pathlib.Path(path).unlink(missing_ok=True)
         self.err=(self.artifacts/'core.stderr').open('a')
-        self.proc=subprocess.Popen([os.environ.get('PLN_BINARY','/nexus/Dev/OpenCog/pln-core/target/release/pln'),'--socket',path],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=self.err,env={**{k:v for k,v in os.environ.items() if k!='DISPLAY'},'PLN_SHARED':'1'})
-        deadline=time.monotonic()+30
-        while not os.path.exists(path):
-            if self.proc.poll() is not None:raise RuntimeError('core exited during startup')
-            if time.monotonic()>deadline:raise TimeoutError('core startup')
-            time.sleep(.005)
-        self.sock=socket.socket(socket.AF_UNIX);self.sock.connect(path);self.io=self.sock.makefile('rwb')
+        self.proc=subprocess.Popen([os.environ.get('PLN_BINARY','/nexus/Dev/OpenCog/pln-core/target/release/pln'),'--k',str(EVIDENCE_K),'--session','--json'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.err,bufsize=0,env={k:v for k,v in os.environ.items() if k!='DISPLAY'})
+        self.call('!(ask True)',30)
         for code in self.commands:self.call(code,30)
     def call(self,code,timeout):
-        self.sock.settimeout(max(.001,timeout));self.io.write((code+'\n').encode());self.io.flush()
-        line=self.io.readline()
-        if not line:raise RuntimeError('core exited')
+        deadline=time.monotonic()+max(.001,timeout)
+        # Tells have no response in the Rust session protocol. A constant
+        # query is a read-only barrier confirming the preceding tell finished.
+        payload=code+'\n'+('!(ask True)\n' if code.startswith('!(tell ') else '')
+        self.proc.stdin.write(payload.encode())
+        line=bytearray()
+        while not line.endswith(b'\n'):
+            remaining=deadline-time.monotonic()
+            if remaining<=0 or not select.select([self.proc.stdout],[],[],remaining)[0]:
+                raise TimeoutError('core response deadline')
+            chunk=os.read(self.proc.stdout.fileno(),65536)
+            if not chunk:raise RuntimeError('core exited; see '+str(self.artifacts/'core.stderr'))
+            line.extend(chunk)
         d=json.loads(line)
-        if 'error' in d:raise RuntimeError(d['error'])
-        if d['results']==['False']:raise ValueError('core rejected '+code)
+        if 's' not in d:raise ValueError('core rejected '+code+': '+d.get('why',str(d)))
         status=pathlib.Path(f'/proc/{self.proc.pid}/status').read_text()
         m=re.search(r'VmHWM:\s+(\d+)',status)
         if m:self.peak_mb=max(self.peak_mb,int(m[1])/1024)
@@ -70,12 +80,11 @@ class CoreSession:
         try:
             for key,stmt in queries:
                 code='!'+sexp(['ask',binary(stmt)]);self.log.write(code+'\n');self.log.flush()
-                d=self.call(code,self.timeout-(time.perf_counter()-start));q=d['queries'][0];records.append(q)
-                assert not q['incomplete']
-                answers[key]=q['tvs'][0][0]
+                q=self.call(code,self.timeout-(time.perf_counter()-start));records.append(q)
+                answers[key]=q['s']
                 if time.perf_counter()-start>=self.timeout:raise TimeoutError('round deadline')
-        except (TimeoutError,socket.timeout) as e:
-            failure='120 s round limit';answers={};self.stop()
+        except TimeoutError:
+            failure=f'{self.timeout:g} s round limit';answers={};self.stop()
         elapsed=time.perf_counter()-start
         row=dict(round=round_name,seconds=elapsed,queries=records,failed=failure,peak_mb=self.peak_mb)
         self.rounds.append(row);(self.artifacts/f'round-{len(self.rounds):02}.json').write_text(json.dumps(row))
@@ -83,10 +92,8 @@ class CoreSession:
         return answers
     def stop(self):
         if self.proc is None:return
-        try:self.io.close();self.sock.close()
-        except OSError:pass
         if self.proc.poll() is None:self.proc.terminate()
-        self.proc.wait(timeout=10);self.err.close();self.proc=None
+        self.proc.wait(timeout=10);self.proc.stdin.close();self.proc.stdout.close();self.err.close();self.proc=None
     def close(self):
         self.stop();self.log.close();self.tmp.cleanup()
 
@@ -117,7 +124,7 @@ class CoreBackend:
             self.core.tell(src,self.encode(stmt),['STV',sum(values.values())/n,n/(n+800)])
             self.rate_sources[prefix]=src
     def begin(self,network,rates,history):
-        rules=self.statements.rules(network,rates,learned=True) if self.learned else self.statements.rules(network,rates)
+        rules=self.statements.rules(network,rates,learned=True,prior=LEARNED_PRIOR) if self.learned else self.statements.rules(network,rates)
         self.ingest(rules)
         for period,observation in history:
             self.ingest(self.statements.observation_facts(observation));self.resolve(period,observation)

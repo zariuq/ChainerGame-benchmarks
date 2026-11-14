@@ -1,8 +1,8 @@
-# Round-16 core backend
+# Rust core backend
 
-This worktree starts at ChainerGame `e9ed2c9`, the October 12 harness base. The backend uses the unmodified `pln-core` r16 executable as a persistent subprocess over a Unix socket. Set `PLN_BINARY` to choose its executable. `PLN_SHARED=1` enables the bit-equal dependency certificate; no reading or step budget is passed. `CORE_ARTIFACTS` selects the input/answer/timing directory.
+This worktree starts at ChainerGame `e9ed2c9`, the October 12 harness base. The backend uses the unmodified Rust `pln-core` local-model executable as a persistent subprocess with `--session --json` (as supported at `0a07179`). Set `PLN_BINARY` to choose its executable. The older r16 socket interface is no longer supported by that binary. Tells are followed by a read-only `ask True` barrier, since the session emits JSON only for queries. No inference is performed by the adapter. The binary's default depth and work limits apply (6 and 20000 at that revision); the harness does not pass its game budget. `CORE_ARTIFACTS` selects the input/answer/timing directory.
 
-Run each harness process through `/nexus/Dev/OpenCog/bench/capped`, with `ulimit -v 16000000`, `DISPLAY` unset and stdin redirected from `/dev/null`. The Rust child inherits that admission scope and limit. The scale sweep must itself be admitted with enough slots for `--jobs`; it does not separately admit its children. For example:
+Run each harness process through `/nexus/Dev/OpenCog/bench/capped`, with `ulimit -v 16000000`, `DISPLAY` unset and stdin redirected from `/dev/null`. The Rust child inherits that admission scope and limit; its stdin/stdout pipes carry the session protocol. The scale sweep must itself be admitted with enough slots for `--jobs`; it does not separately admit its children. For example:
 
 ```sh
 /nexus/Dev/OpenCog/bench/capped --slots 1 --peak-mb 15000 --label core-sweep bash -c 'ulimit -v 16000000; unset DISPLAY; PYTHONPATH=src python -m supplynet.sweep run --backend core --no-baselines --sizes s --seeds 1,2 --jobs 1 --out /tmp/core-sweep.json </dev/null'
@@ -16,7 +16,7 @@ SupplyNet uses the original supplied conditional rules, directed class to featur
 
 At setup, empirical class rates are told explicitly from only the supplied historical labels and observations, with confidence `n/(n+800)`. The original facts remain available for native counting. This repeats the same history as an explicit rate and countable facts; the snapshot is not independent evidence. Only the initial snapshot is installed. No hidden marginal, latent current label, oracle posterior or generator reliability is supplied.
 
-For learned SupplyNet, the original rule structure and its weak `(STV .5 .02)` prior are supplied. The core counts cases itself; the adapter does not estimate conditional rates. The core's fixed evidence constant is 800, whereas the old harness used 5. Thus the unchanged confidence is a stronger case prior in the core. This is a meaningful semantic difference, not normalized away by changing the core.
+For learned SupplyNet, the original rule structure is supplied with strength 0.5 and confidence `1/(800+1)` on each branch: one case per branch. `core_backend.LEARNED_PRIOR` derives this from `EVIDENCE_K`, which is also passed to the binary. The shared `(STV .5 .02)` placeholder remains unchanged for other backends. The core counts cases itself; the adapter does not estimate conditional rates. Certain production rules and rules-given runs are unchanged.
 
 Conflict uses the original system rules and stated weak likelihood hypotheses `Up -> Claims(source, Up)`, with historical claims and labels. Current claims are told before querying and resolved labels afterward. Native counting can learn these stated conditional rates. The backend does not discover an unstated reliability rule or implement an external reliability estimator.
 

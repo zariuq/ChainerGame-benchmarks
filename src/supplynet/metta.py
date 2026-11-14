@@ -22,19 +22,20 @@ def _certain(name: str, antecedent: str, consequent: str) -> str:
     return f"(: {name} (Implication {antecedent} {consequent}) (CTV (STV 1 1) (STV 0 1)))"
 
 
-def rules(network: Network, rates: Rates, learned: bool = False) -> list[str]:
+def rules(network: Network, rates: Rates, learned: bool = False, *, prior: str = PRIOR) -> list[str]:
     """A storm blocks each route of its region with the route's rate, and a
     blocked route delays each shipment departing on it; when storms persist, a
     storm continues into the next period or starts with the region's rate.
     With a cell, a degradation persists or starts likewise, and the cycle's
     production rules hold with certainty. All stated as certain CTVs, so the
     rates are given; with ``learned`` every rule but the certain production
-    rules states its structure only, with the weak ``PRIOR`` in place of its
-    rates, which are left for the labelled history."""
+    rules states its structure only, with ``prior`` (the shared ``PRIOR`` by
+    default) in place of its rates, which are left for the labelled history.
+    A backend can supply its own prior without changing other encodings."""
     nodes = rates.nodes(network).table
 
     def ctv(node: tuple[str, str]) -> str:
-        return PRIOR if learned else "(CTV (STV {} 1) (STV {} 1))".format(*map(_number, nodes[node]))
+        return prior if learned else "(CTV (STV {} 1) (STV {} 1))".format(*map(_number, nodes[node]))
 
     lines = []
     if rates.persist is not None:
@@ -140,12 +141,12 @@ def resolution_facts(period: Period, observation: Observation) -> list[str]:
     return lines
 
 
-def review(rule: str) -> str | None:
-    """The ``RuleTruth`` query of a learned rule, one stated with ``PRIOR``,
-    which folds the rule's labelled instances; None for a rule with rates."""
-    if not rule.endswith(f" {PRIOR})"):
+def review(rule: str, *, prior: str = PRIOR) -> str | None:
+    """The ``RuleTruth`` query of a learned rule stated with this backend's
+    ``prior``; None for a rule with rates. Use the same prior as ``rules``."""
+    if not rule.endswith(f" {prior})"):
         return None
-    implication = rule[: -len(PRIOR) - 2].split(" ", 2)[2]
+    implication = rule[: -len(prior) - 2].split(" ", 2)[2]
     return f"(: $prf (RuleTruth {implication}) $tv)"
 
 

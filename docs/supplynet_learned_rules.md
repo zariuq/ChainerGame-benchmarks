@@ -27,6 +27,14 @@ weak prior on both branches:
 
     (: block-r1 (Implication (Storm north $p) (Blocked r1 $p)) (CTV (STV 0.5 0.02) (STV 0.5 0.02)))
 
+The core backend alone overrides this shared placeholder with confidence
+`1 / (800 + 1)` on each branch: one case at strength 0.5 under its evidence
+constant 800. `core_backend.LEARNED_PRIOR` derives that confidence from
+`EVIDENCE_K`, which is also passed to the Rust binary. Other backends keep
+the shared `metta.PRIOR` and their existing encodings. `metta.rules` and
+`metta.review` accept the same optional `prior` for encoding and recognising
+learned rules; certain production rules and rules-given runs are unchanged.
+
 **Learned** (one rule per node, both CTV branches):
 
 | rule | rates left to the data | per |
