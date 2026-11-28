@@ -3,7 +3,7 @@ import json
 import os
 
 from .core_backend import CoreBackend
-from . import scale
+from . import outside, scale
 from .backends import LearnedReferenceBackend, PeTTaChainerBackend, PriorBackend, ReferenceBackend
 from .game import GameConfig, run_game
 from .nars import NarsBackend
@@ -18,10 +18,15 @@ def main(argv=None):
     run.add_argument("--cycle", choices=("timed", "untimed"), default="timed", help="stage 3: the fuel loop through time or within a period")
     run.add_argument(
         "--backend",
-        choices=("core", "reference", "learned-reference", "local", "prior", "pettachainer", "nars", "problog"),
+        choices=("core", "reference", "learned-reference", "local", "unlooped", "prior", "pettachainer", "nars", "problog"),
         default="reference",
         help="local: stage scale only; nars, learned-reference: stages 1-3",
     )
+    run.add_argument("--backend-class", metavar="MODULE:CLASS",
+                     help="a reasoner from outside the harness (see supplynet/outside.py); it replaces --backend")
+    run.add_argument("--backend-path", action="append", default=[], metavar="DIR", help="a directory to import --backend-class from (repeatable)")
+    run.add_argument("--backend-arg", action="append", default=[], metavar="KEY=VALUE",
+                     help="a keyword argument of --backend-class, read as JSON when it parses (repeatable)")
     run.add_argument(
         "--learned-rules",
         action="store_true",
@@ -56,18 +61,28 @@ def main(argv=None):
     knobs.add_argument("--sensors", type=int, help="weather alarms per region")
     knobs.add_argument("--window", type=int, default=8, help="rounds before a period resolves")
     knobs.add_argument("--steps-per-query", type=float, default=4.0, help="the round's budget per query, when --budget is not given")
+    knobs.add_argument("--loops", action="store_true", help="the variant with loops: storms persist on their own and last legs cross regions")
+    knobs.add_argument("--carry", type=float, default=0.6, help="with --loops: P(a storm carries over to the next period)")
+    knobs.add_argument("--legs", type=float, nargs=2, default=(0.5, 0.0), metavar=("GIVEN", "WITHOUT"),
+                       help="with --loops: P(a last leg is delayed | the next region's storm), and without it")
     args = parser.parse_args(argv)
 
     if args.backend == "local" and args.stage != "scale":
         parser.error("--backend local needs --stage scale")
     if args.stage == "scale" and (args.backend in ("nars", "learned-reference") or args.learned_rules):
         parser.error("--backend nars, --backend learned-reference and --learned-rules run stages 1-3")
+    if args.loops and (args.stage != "scale" or args.backend == "local"):
+        parser.error("--loops is a variant of --stage scale; --backend local reads the stage as published only")
+    if args.backend == "unlooped" and not args.loops:
+        parser.error("--backend unlooped reads the variant with --loops through the published model")
     on_round = (lambda record: print(json.dumps(record), flush=True)) if args.stream else None
+    chosen = (lambda: outside.load(args.backend_class, args.backend_path, args.backend_arg)) if args.backend_class else None
     if args.stage == "scale":
-        backend = {
+        backend = chosen() if chosen else {
             "core": lambda: CoreBackend(scale),
-            "reference": lambda: ReferenceBackend(scale.Knowledge),
+            "reference": lambda: ReferenceBackend(scale.knowledge_for),
             "local": lambda: ReferenceBackend(lambda network, rates: scale.Knowledge(network, rates, local=True), "local"),
+            "unlooped": lambda: ReferenceBackend(lambda network, rates: scale.Knowledge(scale.published_network(network), rates), "unlooped"),
             "prior": PriorBackend,
             "pettachainer": lambda: PeTTaChainerBackend(args.pettachainer_path, args.evidence_k, scale),
             "problog": lambda: ProblogBackend(scale, args.problog_engine, args.problog_timeout, priors=lambda network, rates: {}),
@@ -81,14 +96,15 @@ def main(argv=None):
             10 if args.rounds is None else args.rounds,
             args.budget,
             args.steps_per_query,
+            scale.Loops(args.carry, tuple(args.legs)) if args.loops else None,
         )
         try:
             print(json.dumps(scale.run_game(config, backend, on_round=on_round)), flush=True)
         finally:
-            if isinstance(backend, CoreBackend): backend.close()
+            if isinstance(backend, (CoreBackend, outside.Outside)): backend.close()
         return
     learned = args.learned_rules
-    backend = {
+    backend = chosen() if chosen else {
         "core": lambda: CoreBackend(learned=learned),
         "reference": ReferenceBackend,
         "learned-reference": LearnedReferenceBackend,
@@ -112,7 +128,7 @@ def main(argv=None):
     try:
         print(json.dumps({**run_game(config, backend, on_round=on_round), "learned_rules": learned}), flush=True)
     finally:
-        if isinstance(backend, CoreBackend): backend.close()
+        if isinstance(backend, (CoreBackend, outside.Outside)): backend.close()
 
 
 if __name__ == "__main__":

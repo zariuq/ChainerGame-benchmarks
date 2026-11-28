@@ -118,7 +118,7 @@ class PeTTaChainerBackend:
     name = "pettachainer"
 
     def __init__(self, python_path: str | None = None, evidence_k: float = 5, statements=metta, learned: bool = False, review_steps: int = 200,
-                 mined: tuple[int, int] | None = None, change_detection: float | None = None):
+                 mined: tuple[int, int] | None = None, change_detection: float | None = None, rule_change_hazard: float | None = None):
         self.statements, self.learned, self.review_steps, self.mined = statements, learned, review_steps, mined
         if python_path:
             sys.path.insert(0, str(Path(python_path).expanduser().resolve()))
@@ -134,9 +134,12 @@ class PeTTaChainerBackend:
             self._handler.set_rule_refinement(True)
         if change_detection:
             self._handler.set_rule_change_detection(change_detection)
+        if rule_change_hazard is not None:
+            self._handler.set_rule_change_hazard(rule_change_hazard)
         if mined:
             self._handler.set_hypothesis_mining(*mined)
         self.rule_truths: dict[str, list[float]] = {}  # learned rule's review -> its CTV
+        self.last_answers: dict[Key, tuple[float, float]] = {}  # each key's latest answer, (strength, confidence)
         self.hypotheses: dict[str, str] = {}  # mined: live hypothesis name -> its implication
         self.dropped = 0
         self.review_seconds = 0.0
@@ -144,6 +147,9 @@ class PeTTaChainerBackend:
         self._clock = self._handler.timing() if hasattr(self._handler, "timing") else None
 
     def begin(self, network: Network, rates: Rates, history: list[tuple[Period, Observation]]) -> None:
+        sorts = getattr(self.statements, "argument_sorts", None)
+        for head, positions in (sorts(network) if sorts else {}).items():
+            self._handler.set_argument_sorts(head, list(positions))
         for head in self.statements.complete_predicates(network):
             self._handler.set_complete_predicate(head)
         rules = self.statements.rules(network, rates, learned=True) if self.learned else self.statements.rules(network, rates)
@@ -177,6 +183,8 @@ class PeTTaChainerBackend:
             for answer in root_answers:
                 if answer.tv[0] == "CTV":
                     self.rule_truths[goal] = [round(value, 4) for branch in answer.tv[1:] for value in branch[1:]]
+                elif answer.tv[0] == "STV":  # builds that answer a rule's truth with its consequent's branch alone
+                    self.rule_truths[goal] = [round(value, 4) for value in answer.tv[1:]]
 
     def _review(self) -> None:
         for goal in self.reviews:
@@ -198,10 +206,23 @@ class PeTTaChainerBackend:
         answers = self._handler.query_many_refs(goals, steps=budget) if goals else []
         beliefs = {}
         for key, root_answers in zip(keys, answers, strict=True):
-            strength = self._strength(root_answers)
-            if strength is not None:
-                beliefs[key] = strength
+            best = self._best(root_answers)
+            if best is not None:
+                beliefs[key] = min(1.0, max(0.0, best[0]))
+                self.last_answers[key] = best
         return beliefs
+
+    def tell_back(self, keys: list[Key]) -> None:
+        """Tell the chainer its own last answers to ``keys`` as facts, each with
+        its strength and confidence: a conclusion it derived, told back."""
+        told = []
+        for key in keys:
+            if key in self.last_answers:
+                strength, confidence = self.last_answers[key]
+                predicate, subject, period = key
+                told.append(f"(: told-{predicate.lower()}-{subject}-{period} ({predicate} {subject} {period}) (STV {strength!r} {confidence!r}))")
+        if told:
+            self._handler.add_atoms_no_check(told)
 
     def resolve(self, period: Period, observation: Observation) -> None:
         self._handler.add_atoms_no_check(self.statements.resolution_facts(period, observation))
@@ -225,10 +246,16 @@ class PeTTaChainerBackend:
     @staticmethod
     def _strength(answers) -> float | None:
         """The strength of the most confident answer."""
+        best = PeTTaChainerBackend._best(answers)
+        return None if best is None else min(1.0, max(0.0, best[0]))
+
+    @staticmethod
+    def _best(answers) -> tuple[float, float] | None:
+        """The (strength, confidence) of the most confident answer."""
         best = None
         for answer in answers:
             if answer.tv[0] == "STV":
                 strength, confidence = answer.tv[1:]
                 if best is None or confidence > best[1]:
                     best = (strength, confidence)
-        return None if best is None else min(1.0, max(0.0, best[0]))
+        return best

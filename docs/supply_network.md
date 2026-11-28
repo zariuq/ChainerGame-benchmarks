@@ -890,3 +890,84 @@ rises with the budget.
       --pettachainer-path /nexus/Dev/OpenCog/bench/chainers/<build> \
       --out /nexus/Dev/OpenCog/bench/results/supplynet_scale/grid_<build>.json --jobs 12
     PYTHONPATH=src python3 -m supplynet.sweep report /nexus/Dev/OpenCog/bench/results/supplynet_scale/grid_<build>.json
+
+## Variant "loops" of stage scale
+
+`supplynet run --stage scale --loops [--carry R] [--legs GIVEN WITHOUT]`.
+The stage as built leaves out two ingredients that keep it a chain across
+time times a tree across space (see "Stage scale as built"); the variant adds
+both:
+
+- **storm persistence of its own:** `Storm g = Or(FrontStorm g, Carry g)`,
+  where `FrontStorm` follows the front as the published storm does and
+  `Carry` follows the period before's storm with (carry, 0), 0.6 by default;
+- **legs across regions:** each shipment's last leg crosses into the next
+  region of its zone, `Late s` follows `Legs s = Or(its last depot, Leg s)`,
+  and `Leg s` follows the next region's storm with (0.5, 0) by default.
+
+`Storm` and `Legs` are certain combinations, listed as complete predicates;
+the helper nodes (`FrontStorm`, `Carry`, `Leg`, `Legs`) are labelled with
+each resolved period, like the depots, and never queried. The queries are the
+published stage's: every front, storm and block now, and every front and
+storm of the oldest window period.
+
+The variant is paired with the published world: the published draws are taken
+as there, one number per front and then per published node in its order, and
+every variable compares the number its published counterpart drew; the carries
+and legs draw from a second stream (`supplynet-scale-variant-<seed>`). With
+carry 0 and legs (0, 0) it is the published stage, draw for draw. Records
+carry `variant`; records without one are the stage as published.
+
+**Exact posterior** (`scale.JointKnowledge`): per zone, forward-backward over
+the joint state of its front and storms (at most 2^7 states), carried in from
+the last resolved period's labels. Given the front, the storms move
+independently, so a step contracts one region at a time. A period's evidence
+likelihood given the storms is the product of its alarms' and its routes'; a
+route's is summed up its tree given its own storm and, through its shipments'
+legs, the next region's, and a block's posterior is mixed over those two
+storms. Checked against enumeration over the unrolled network (1e-10) and,
+at zero rates, against the published stage's posterior (1e-12, sizes s and m).
+`scale.Knowledge` refuses a network with loops; `scale.knowledge_for` picks
+the right one.
+
+**Control:** `--backend unlooped` reads the variant's world with the published
+model, ignoring the carries and legs. Error to the exact posterior, 10 rounds:
+
+| size | seed | unlooped | prior |
+|---|---|---|---|
+| s | 1 | 0.082 | 0.296 |
+| s | 2 | 0.094 | 0.246 |
+| m | 1 | 0.056 | 0.327 |
+| m | 2 | 0.096 | 0.289 |
+| l | 1 | 0.052 | 0.187 |
+| l | 2 | 0.100 | 0.268 |
+
+**Check by ProbLog.** ProbLog reads the variant's statements (`Storm` and
+`Legs` as `Or` clauses, `Carry` as a timed rule like the fronts') and its
+answers equal the reference to six decimal places on every key. This holds at
+size s over 4 rounds, and in smaller configurations over 13 rounds, so across
+the resolutions of window periods. At its default timeout of 60 s per round it
+answers only 49% / 59% of the keys at size s (seeds 1 / 2), so its scored error
+there is 0.165 / 0.116, the unanswered keys read as 0.5.
+
+### Variant "loops" results
+
+PeTTaChainer master (rTreutlein/PeTTaChainer `33cca343`, on rTreutlein/PeTTa
+`pr/compact-datatypes` `3681b9b`) on each world and its paired published
+world, 10 rounds, seeds 1 / 2. It answers every key. Error to the exact
+posterior:
+
+| size | steps per query | published | loops | unlooped control |
+|---|---|---|---|---|
+| s | 4 | 0.033 / 0.017 | 0.135 / 0.183 | 0.082 / 0.094 |
+| s | 16 | 0.007 / 0.010 | 0.061 / 0.115 | 0.082 / 0.094 |
+| m | 4 | 0.003 / 0.004 | 0.164 / 0.149 | 0.056 / 0.096 |
+| m | 16 | 0.000 / 0.000 | 0.152 / 0.137 | 0.056 / 0.096 |
+
+- At m it errs more than the control that ignores the loops, at both budgets,
+  and most on the current storms (0.239 / 0.222 at 4 steps, 0.229 / 0.202 at
+  16).
+- At s it errs more than the control at 4 steps and at seed 2, and less at
+  seed 1 with 16 steps (0.061 against 0.082).
+- At 16 steps its time per query grows from 81–162 ms on the published worlds
+  to 372–415 ms, and at m its peak memory from 1.1 GB to 1.6–2.1 GB.

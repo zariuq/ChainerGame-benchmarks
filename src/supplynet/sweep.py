@@ -43,8 +43,14 @@ def _available_gb() -> float:
 
 
 def _run(job: dict, args) -> dict:
+    if job.get("backend_class"):
+        chosen = ["--backend-class", job["backend_class"]]
+        chosen += [part for path in args.backend_path for part in ("--backend-path", path)]
+        chosen += [part for item in args.backend_arg for part in ("--backend-arg", item)]
+    else:
+        chosen = ["--backend", job["backend"]]
     command = [
-        sys.executable, "-m", "supplynet.cli", "run", "--stage", "scale", "--backend", job["backend"],
+        sys.executable, "-m", "supplynet.cli", "run", "--stage", "scale", *chosen,
         "--size", job["size"], "--seed", str(job["seed"]), "--window", str(args.window),
         "--history", str(args.history), "--rounds", str(args.rounds),
     ]
@@ -75,7 +81,12 @@ def run(args) -> None:
             seeds[size] = [int(seed) for seed in values.split(",")]
     steps = [float(value) for value in args.steps_per_query.split(",")]
     jobs = [{"backend": b, "size": s, "seed": n, "steps_per_query": None} for s, ns in seeds.items() for n in ns for b in (() if args.no_baselines else BASELINES)]
-    jobs += [{"backend": args.backend, "size": s, "seed": n, "steps_per_query": q} for s, ns in seeds.items() for n in ns for q in ([None] if args.backend == "core" else steps)]
+    if args.backend_class:
+        # A reasoner from outside the harness, run at every budget.
+        label = args.backend_label or args.backend_class.partition(":")[2]
+        jobs += [{"backend": label, "backend_class": args.backend_class, "size": s, "seed": n, "steps_per_query": q} for s, ns in seeds.items() for n in ns for q in steps]
+    else:
+        jobs += [{"backend": args.backend, "size": s, "seed": n, "steps_per_query": q} for s, ns in seeds.items() for n in ns for q in ([None] if args.backend == "core" else steps)]
     # Largest first, so the longest runs do not start last.
     jobs.sort(key=lambda job: (list(SIZES).index(job["size"]), job["steps_per_query"] or 0), reverse=True)
     out = Path(args.out)
@@ -101,11 +112,22 @@ def _number(value: float) -> str:
     return f"{value:g}"
 
 
-def report(records: list[dict]) -> str:
+ANYTIME_TOLERANCE = 0.002
+
+
+def _variant(record: dict) -> str:
+    """A record's world variant; records without one are the stage as published."""
+    return record.get("variant") or "base"
+
+
+def report(records: list[dict], anytime: bool = False) -> str:
     """Markdown tables, mean over seeds: error and coverage per size and steps
     per query with the baselines, cost per run, and an ASCII plot of error
-    against log2 steps per query."""
-    ok = [r for r in records if "failed" not in r]
+    against log2 steps per query. These cover the published stage only; with
+    ``anytime``, an anytime table per variant, size and budgeted backend
+    follows, and a table of interval answers when there are any."""
+    every = [r for r in records if "failed" not in r]
+    ok = [r for r in every if _variant(r) == "base"]
     sizes = [size for size in SIZES if any(r["size"] == size for r in ok)]
     sizes += sorted({r["size"] for r in ok} - set(sizes))
     steps = sorted({r["steps_per_query"] for r in ok if r["backend"] == "pettachainer"})
@@ -144,10 +166,78 @@ def report(records: list[dict]) -> str:
         )
     failed = [r for r in records if "failed" in r]
     if failed:
-        lines += ["", "Failed: " + ", ".join(f"{r['backend']} {r['size']} seed {r['seed']} spq {r['steps_per_query']} ({r['failed']})" for r in failed)]
+        lines += ["", "Failed: " + ", ".join(
+            f"{r['backend']} {r['size']}{' ' + r['variant'] if r.get('variant') else ''} seed {r['seed']} spq {r['steps_per_query']} ({r['failed']})"
+            for r in failed
+        )]
     if steps:
         lines += ["", "```", *_plot(sizes, steps, group), "```"]
+    if anytime:
+        lines += _anytime(every) + _intervals(every)
     return "\n".join(lines)
+
+
+def _anytime(records: list[dict]) -> list[str]:
+    """Per variant, size and backend run at two or more budgets: error by steps
+    per query, the steps to the next budget that make it worse (rises) or leave
+    it within the tolerance (flats), the mean over budgets, and the cost per
+    step at the smallest and largest budget. A reasoner that improves at every
+    step at constant cost has no rises, no flats and a flat cost."""
+    curves: dict = {}
+    for r in records:
+        if r.get("steps_per_query") is not None:
+            curves.setdefault((_variant(r), r["size"], r["backend"]), {}).setdefault(r["steps_per_query"], []).append(r)
+    curves = {key: runs for key, runs in curves.items() if len(runs) >= 2}
+    if not curves:
+        return []
+    steps = sorted({spq for runs in curves.values() for spq in runs})
+    order = list(SIZES)
+    lines = [
+        "", f"Anytime: error to the exact posterior (coverage in brackets) by steps per query, mean over seeds. A rise (flat) is a step "
+        f"to the next budget that raises the error by more than {ANYTIME_TOLERANCE} (changes it by at most that). Cost per step is "
+        "ms per query over steps per query, at the smallest and the largest budget.", "",
+        "| variant | size | backend | " + " | ".join(_number(spq) for spq in steps) + " | rises | flats | mean error | cost per step |",
+        "|---" * (len(steps) + 7) + "|",
+    ]
+    for (variant, size, backend), runs in sorted(
+        curves.items(), key=lambda item: (item[0][0] != "base", item[0][0], order.index(item[0][1]) if item[0][1] in order else len(order), item[0][2])
+    ):
+        budgets = sorted(runs)
+        errors = [_mean(runs[spq], "posterior_error") for spq in budgets]
+        changes = [after - before for before, after in zip(errors, errors[1:])]
+        rises = sum(1 for change in changes if change > ANYTIME_TOLERANCE)
+        flats = sum(1 for change in changes if abs(change) <= ANYTIME_TOLERANCE)
+        cells = [f"{_mean(runs[spq], 'posterior_error'):.3f} ({_mean(runs[spq], 'coverage'):.2f})" if spq in runs else "" for spq in steps]
+        cost = [_mean(runs[spq], "ms_per_query") / spq for spq in (budgets[0], budgets[-1])]
+        lines.append(
+            f"| {variant} | {size} | {backend} | " + " | ".join(cells)
+            + f" | {rises}/{len(changes)} | {flats}/{len(changes)} | {sum(errors) / len(errors):.3f} | {cost[0]:.2f} → {cost[1]:.2f} |"
+        )
+    return lines
+
+
+def _intervals(records: list[dict]) -> list[str]:
+    """Per variant, size, backend and budget with interval answers: the share of
+    queries answered with an interval, the share of those that contain the
+    exact posterior, and their mean width."""
+    groups: dict = {}
+    for r in records:
+        if r.get("interval_keys"):
+            groups.setdefault((_variant(r), r["size"], r["backend"], r.get("steps_per_query")), []).append(r)
+    if not groups:
+        return []
+    lines = [
+        "", "Interval answers, mean over seeds: the share of queries answered with an interval, the share of those intervals "
+        "containing the exact posterior, and their mean width.", "",
+        "| variant | size | backend | steps/query | intervals | sound | width |", "|---" * 7 + "|",
+    ]
+    for (variant, size, backend, spq), runs in sorted(groups.items(), key=lambda item: tuple(str(part) for part in item[0])):
+        share = sum(r["interval_keys"] / r["keys"] for r in runs) / len(runs)
+        lines.append(
+            f"| {variant} | {size} | {backend} | {'' if spq is None else _number(spq)} | {share:.2f} | "
+            f"{_mean(runs, 'interval_sound'):.3f} | {_mean(runs, 'interval_width'):.3f} |"
+        )
+    return lines
 
 
 def _plot(sizes, steps, group, height=12) -> list[str]:
@@ -187,6 +277,10 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     grid = sub.add_parser("run", help="run the grid in parallel and write JSON")
     grid.add_argument("--backend", choices=("pettachainer", "core"), default="pettachainer")
+    grid.add_argument("--backend-class", metavar="MODULE:CLASS", help="a reasoner from outside the harness, run at every budget; it replaces --backend")
+    grid.add_argument("--backend-path", action="append", default=[], metavar="DIR", help="a directory to import --backend-class from (repeatable)")
+    grid.add_argument("--backend-arg", action="append", default=[], metavar="KEY=VALUE", help="a keyword argument of --backend-class (repeatable)")
+    grid.add_argument("--backend-label", help="the grid's name for --backend-class (default: the class name)")
     grid.add_argument("--no-baselines", action="store_true")
     grid.add_argument("--pettachainer-path")
     grid.add_argument("--out", required=True)
@@ -204,13 +298,14 @@ def main(argv=None):
     grid.add_argument("--timeout", type=float, default=1200, help="seconds per run")
     show = sub.add_parser("report", help="markdown tables and an ASCII plot from a grid's JSON")
     show.add_argument("path")
+    show.add_argument("--anytime", action="store_true", help="add the anytime table per variant, size and budgeted backend, and interval answers")
     args = parser.parse_args(argv)
     if args.command == "run":
-        if args.backend == "pettachainer" and not args.pettachainer_path:
+        if args.backend == "pettachainer" and not args.backend_class and not args.pettachainer_path:
             parser.error("--pettachainer-path is required for pettachainer")
         run(args)
     else:
-        print(report(json.loads(Path(args.path).read_text())["records"]))
+        print(report(json.loads(Path(args.path).read_text())["records"], anytime=args.anytime))
 
 
 if __name__ == "__main__":

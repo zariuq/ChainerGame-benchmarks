@@ -284,19 +284,24 @@ class ProblogBackend:
     ProbLog knowledge compiler ("sdd", "ddnnf", ...); a round taking longer
     than ``timeout`` seconds is killed and left unanswered. With ``learned``
     the rules come without rates, which each round counts from the labelled
-    periods (``Learner``), as it does the priors' rates."""
+    periods (``Learner``), as it does the priors' rates. With ``count`` the
+    rules keep the rates they are stated with, and each round counts the
+    priors' rates, and those of rules stated with a weak prior, from the
+    labelled periods: what a reasoner that learns its roots reads."""
 
     name = "problog"
 
-    def __init__(self, statements=metta, engine: str = "ddnnf", timeout: float = 60, priors=given_priors, learned: bool = False):
+    def __init__(self, statements=metta, engine: str = "ddnnf", timeout: float = 60, priors=given_priors, learned: bool = False,
+                 count: bool = False):
         load(engine)
         self.statements, self.engine, self.timeout, self.priors, self.learned = statements, engine, timeout, priors, learned
+        self.count = count
         self.rounds: list[dict] = []
 
     def begin(self, network: Network, rates: Rates, history: list[tuple[Period, Observation]]) -> None:
         texts = self.statements.rules(network, rates, learned=True) if self.learned else self.statements.rules(network, rates)
         self.rules = [rule(text, index) for index, text in enumerate(texts)]
-        assert self.learned or all(r.rates for r in self.rules), "a rule without rates needs learned rules"
+        assert self.learned or self.count or all(r.rates for r in self.rules), "a rule without rates needs learned rules"
         self.prior_rates = self.priors(network, rates)  # replaced by counts with learned rules
         self.derived = {r.head for r in self.rules} | set(self.prior_rates)
         assert len(self.derived) == len(self.rules) + len(self.prior_rates), "one rule per head keeps a CTV exact"
@@ -323,7 +328,8 @@ class ProblogBackend:
     def clauses(self) -> list[str]:
         """The rules and priors with their rates, counted from the labelled
         periods where they are learned."""
-        learner = Learner([fact for name in self.resolved for fact in self.facts.get(name, ())]) if self.learned else None
+        counted = self.learned or self.count
+        learner = Learner([fact for name in self.resolved for fact in self.facts.get(name, ())]) if counted else None
         clauses = [line for r in self.rules for line in r.clauses(*(r.rates or learner.rates(r, self.resolved)))]
         for head, p in self.prior_rates.items():
             p = learner.prior(head, self.resolved) if learner else p

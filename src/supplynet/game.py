@@ -19,6 +19,31 @@ from dataclasses import dataclass
 from .world import Knowledge, Rates, generate_network, observe, sample_period
 
 METRICS = ("coverage", "brier", "log_loss", "posterior_brier", "posterior_log_loss", "posterior_error")
+# Scored only over the answers that are ``Bounded``, and present only when some are.
+INTERVAL_METRICS = ("interval_sound", "interval_width")
+INTERVAL_TOLERANCE = 1e-9
+
+
+class Bounded(float):
+    """A point answer that also states an interval the exact answer lies in.
+
+    The float value is the point, so every point metric reads it unchanged;
+    ``lower`` and ``upper`` are scored by the interval metrics: whether the
+    interval contains the exact posterior, and how wide it is.
+    """
+
+    def __new__(cls, point: float, lower: float, upper: float):
+        point, lower, upper = float(point), float(lower), float(upper)
+        if not all(math.isfinite(x) for x in (point, lower, upper)):
+            raise ValueError("a bounded answer must be finite")
+        if not 0.0 <= lower <= point <= upper <= 1.0:
+            raise ValueError(f"a bounded answer needs 0 <= lower <= point <= upper <= 1, not {lower}, {point}, {upper}")
+        value = super().__new__(cls, point)
+        value.lower, value.upper = lower, upper
+        return value
+
+    def __reduce__(self):
+        return (Bounded, (float(self), self.lower, self.upper))
 
 
 @dataclass(frozen=True)
@@ -46,7 +71,7 @@ def _metrics(keys: list, beliefs: dict, actual: dict, posterior: dict) -> dict:
     """The share of keys answered, and scores with an unanswered key read as 0.5."""
     n = len(keys)
     filled = {key: beliefs.get(key, 0.5) for key in keys}
-    return {
+    metrics = {
         "keys": n,
         "coverage": sum(1 for key in keys if key in beliefs) / n,
         "brier": sum((filled[key] - actual[key]) ** 2 for key in keys) / n,
@@ -54,6 +79,24 @@ def _metrics(keys: list, beliefs: dict, actual: dict, posterior: dict) -> dict:
         "posterior_brier": sum((posterior[key] - actual[key]) ** 2 for key in keys) / n,
         "posterior_log_loss": sum(_log_loss(posterior[key], actual[key]) for key in keys) / n,
         "posterior_error": sum(abs(filled[key] - posterior[key]) for key in keys) / n,
+    }
+    metrics.update(_interval_metrics(keys, beliefs, posterior))
+    return metrics
+
+
+def _interval_metrics(keys: list, beliefs: dict, posterior: dict) -> dict:
+    """Over the keys answered with a ``Bounded`` value: the share whose interval
+    contains the exact posterior, and the mean width. Nothing when there are none."""
+    bounded = [key for key in keys if isinstance(beliefs.get(key), Bounded)]
+    if not bounded:
+        return {}
+    n = len(bounded)
+    return {
+        "interval_keys": n,
+        "interval_sound": sum(
+            1 for key in bounded if beliefs[key].lower - INTERVAL_TOLERANCE <= posterior[key] <= beliefs[key].upper + INTERVAL_TOLERANCE
+        ) / n,
+        "interval_width": sum(beliefs[key].upper - beliefs[key].lower for key in bounded) / n,
     }
 
 
@@ -71,7 +114,14 @@ def score(beliefs: dict, actual: dict, posterior: dict, kind_of) -> dict:
 
 def _mean(records: list[dict]) -> dict:
     keys = sum(r["keys"] for r in records)
-    return {"keys": keys, **{field: sum(r[field] * r["keys"] for r in records) / keys for field in METRICS}}
+    mean = {"keys": keys, **{field: sum(r[field] * r["keys"] for r in records) / keys for field in METRICS}}
+    # The interval metrics, weighted by the answers they were scored over.
+    interval_keys = sum(r.get("interval_keys", 0) for r in records)
+    if interval_keys:
+        bounded = [r for r in records if r.get("interval_keys")]
+        mean["interval_keys"] = interval_keys
+        mean.update({field: sum(r[field] * r["interval_keys"] for r in bounded) / interval_keys for field in INTERVAL_METRICS})
+    return mean
 
 
 def run_game(config: GameConfig, backend, rates: Rates | None = None, on_round=None) -> dict:
