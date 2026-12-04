@@ -167,6 +167,58 @@ information either. Canaries in the tests check every family: an outside
 reasoner finds no hidden parameter, timeline, core, concept or certificate,
 and cannot compute a posterior.
 
+### The reasoners run by CeTTa
+
+`benchmarks/cetta/` holds the reasoners of this document that run on CeTTa.
+Each is a class for `--backend-class`, with `--backend-path
+benchmarks/cetta/backends`:
+
+| class | reasoner |
+|---|---|
+| `ctv_probes_backend:CtvExactProbes` | the exact CTV library, written in MeTTa (`metta/ctv_exact.metta`) |
+| `credal_vertices:CtvCorners`, `credal_vertices:ProblogCorners` | an exact engine run at every corner of the unknown rates, answering intervals |
+| `pln_probes_backend:PatrickPLN` | Patrick Hammer's PLN as published (`lib_pln`) |
+| `pln_world_backend:PLNWorld` | PLN learns the rates by revision, the exact library answers |
+| `pln_world_backend:PLNWorldEM` | the same, learning by expected counts |
+| `pln_world_backend:PLNWorldEMClasses` | the same, positing a hidden class for each target |
+| `ctv_exact_backend:CtvExactBackend` | the exact library on SupplyNet, for `supplynet.cli` |
+
+They need CeTTa and two checkouts, named by the environment:
+
+- `CETTA`: the CeTTa binary (github.com/zariuq/CeTTa); without it, `cetta` on
+  the `PATH`.
+- `PROBMETTA_DIR`: github.com/Habush/ProbMeTTa. The exact library builds on
+  its BDDs and `lib_prob`. When a session starts, `lib_prob.metta` is extended
+  with tabling and a memoized weighted model count (`metta/prob_tabling.metta`)
+  into `benchmarks/cetta/generated/`.
+- `PLN_DIR`: github.com/trueagi-io/PLN, for the PLN reasoners.
+
+They were checked with CeTTa `a9b3a811`, ProbMeTTa `0e8547c` and PLN
+`4405956`. There `tests/test_cetta_contestants.py` passes, and spot checks of
+the results below agree: explaining away (the exact library, PLN, and PLN
+with the world model), the corners' sound and sharp intervals, and EM on the
+hidden class. Timings depend on the CeTTa build. For example:
+
+    PYTHONPATH=src python3 -m probes.cli run --family explaining-away \
+      --size s --seed 1 --rounds 20 --steps-per-query 16 \
+      --backend-path benchmarks/cetta/backends \
+      --backend-class pln_world_backend:PLNWorld
+
+`benchmarks/cetta/repros/` holds the measurements behind the costs reported
+for the exact library and for PLN, and `benchmarks/cetta/latent_contexts/`
+asks how many latent classes a joint table needs:
+
+- On the triangle (three variables, each pair sharing its own fair bit), the
+  best latent class model that expectation-maximization finds on the exact
+  table is 3, 2, 1.5, 1, 0.75, 0.5 and 0.25 bits (KL divergence) from it with
+  k = 1 … 7 classes, and the table itself from k = 8 (`latent_em.metta`;
+  `latent_em_reference.py` repeats it in numpy, longer and from more starts).
+  Eight is the least, since the table's eight cells form a fooling set. With
+  terms that may be negative, seven reproduce it exactly
+  (`signed_contexts.metta`): the triangle is the 2 × 2 matrix-multiplication
+  tensor, and these are Strassen's seven products.
+- A shared fair bit needs two classes.
+
 ## Invariances
 
 `python -m probes.cli invariance --family F` (with `run`'s options for the
@@ -1168,6 +1220,7 @@ away at size s, round for round. PeTTaChainer:
   character_code expected, found 55296`. Its evidence store packs entry ids
   into strings as character codes, and 55,296 (0xD800, the first UTF-16
   surrogate) is the first code a Prolog string cannot hold.
+  `examples/pettachainer_string_codes_repro.sh` runs that packing alone.
 
 ### Budget allocation by decision value
 
@@ -1549,11 +1602,12 @@ Two exact reasoners run through `--backend-class`, reading the public view
 like any reasoner:
 
 - **A Lean factor engine** (exact rational inference over each case, run by
-  Lean). Each declared head needs one two-sided mechanism, and roots get
-  Laplace estimates from the labelled cases.
-- **An exact CTV library written in MeTTa and run by CeTTa.** It uses
-  messages on trees and BDDs elsewhere. Its adapter states each root as a rule
-  from the case's `Period` fact, at its Laplace rate.
+  Lean; not part of this repository). Each declared head needs one two-sided
+  mechanism, and roots get Laplace estimates from the labelled cases.
+- **An exact CTV library written in MeTTa and run by CeTTa**
+  (`ctv_probes_backend:CtvExactProbes`). It uses messages on trees and BDDs
+  elsewhere. Its adapter states each root as a rule from the case's `Period`
+  fact, at its Laplace rate.
 
 Both learn the roots as the learned oracle does, so where they apply they
 should equal it.
@@ -1585,7 +1639,8 @@ shared evidence, decisions (regret 0.000–0.001), probing (regret 0), lures at
   1,000×, against the Lean engine's 1.0 s at 100×. It stays exact at every
   factor.
 - **Costs the probes found,** all in the library, each shown by a size sweep
-  and fixed with answers unchanged on every configuration it reads:
+  (`benchmarks/cetta/repros/ctv_*.py`) and fixed with answers unchanged on
+  every configuration it reads:
   - It used to build each case's whole graph, lures included, and merge every
     part into one as soon as any two joined. Now it grows the graph from the
     queries through parents and children, along an index of the rules'
@@ -1645,8 +1700,8 @@ weak prior. The other rules keep their stated rates. 20 rounds, seeds 1 / 2.
 
 ### PLN learning, a world model answering
 
-The same published PLN, through an outside adapter, with the work split in
-two:
+The same published PLN, through `pln_world_backend:PLNWorld`, with the work
+split in two:
 - **PLN learns every rate the statements leave to learning**, by its own
   `Truth_Revision`, one unit of evidence per labelled instance: each root's
   base rate, and both branches of each link stated with a weak prior.
@@ -1681,7 +1736,8 @@ What revision alone cannot do shows where it stops:
 
 ### PLN learning by expected counts, a world model answering
 
-The same split, with expected counts for the variables no case labels (EM):
+The same split, with expected counts for the variables no case labels (EM,
+`pln_world_backend:PLNWorldEM`):
 - **E-step:** at PLN's current strengths, the MeTTa library answers each
   labelled case's posterior of every unlabelled variable that a learned rate
   touches. For a learned link whose two ends are both unlabelled, it also
@@ -1728,8 +1784,9 @@ that set, not its bounds.
 
 #### Positing the class
 
-On the hidden class, a variant of this contestant makes the structural
-hypothesis itself. Each target gets one hidden binary class, which is the
+On the hidden class, a variant of this contestant
+(`pln_world_backend:PLNWorldEMClasses`) makes the structural hypothesis
+itself. Each target gets one hidden binary class, which is the
 parent of that target and of the indicators most correlated with the class's
 members over the labelled cases (the phi coefficient; three passes of
 reassignment). EM then learns every rate of that model. At s seed 1 the
@@ -1748,12 +1805,24 @@ PeTTaChainer 0.095, the table 0.103, the floor 0.110.
 ### PLN
 
 Patrick Hammer's PLN as published (trueagi-io/PLN `4405956`, `lib_pln`) runs
-through an outside-reasoner adapter that is not part of this repository. Its
-derivation queues are large enough never to evict (2000 tasks and 2000
-beliefs). With queues of twice the round's knowledge it evicted its own
-conclusions and answered no decisions query at all. Its steps are derivation
-steps, which do not compare with PeTTaChainer's. Results at 16 steps per query
-(256 where stated), seeds 1 / 2:
+through `pln_probes_backend:PatrickPLN`, with derivation queues large enough
+never to evict (`--backend-arg queues=2000`: 2000 tasks and 2000 beliefs).
+With queues of twice the round's knowledge it evicted its own conclusions and
+answered no decisions query at all. Its steps are derivation steps, which do
+not compare with PeTTaChainer's.
+
+Its induction and abduction rules pass the probabilities of the predicate and
+the middle term in each other's argument places. Induction from (C → A) and
+(C → B) concludes A → B and calls `Truth_Induction` with B's and C's
+probabilities exchanged (the function names its middle term B, the rule's is
+C); abduction does likewise. `benchmarks/cetta/repros/lib_pln_weak_rule_arguments.py`
+compares both with the exact P(B | A) on 2,000 random joints that satisfy the
+rules' independence. As called, the two functions' strengths err by up to 12.3
+(induction) and 7.75 (abduction), far outside [0, 1]; with the two
+probabilities exchanged, by 4e-16. The results below are for the library as
+published.
+
+Results at 16 steps per query (256 where stated), seeds 1 / 2:
 
 - **Explaining away:**
   - at pair and s it answers every query, erring by 0.443 / 0.257 and 0.393 /
@@ -1804,5 +1873,15 @@ steps, which do not compare with PeTTaChainer's. Results at 16 steps per query
   - Its best kind is `or` at m (0.164–0.170). There a true member feature is
     exactly the premise whose positive branch informs.
   - It takes 38–41 s per query at s and 61–64 s at m with non-evicting
-    queues.
+    queues. Two repros in `benchmarks/cetta/repros` show where that time
+    goes:
+    - `pln_derive_scaling.py`: each derivation step pairs the selected
+      sentence with every belief, and with the terms' priors stated,
+      induction relates every two rules that share an antecedent. One fact
+      and 16 rules from it end 16 steps with 393 beliefs, and 256 steps with
+      1,521.
+    - `pln_queue_scaling.py`: the task and belief queues are lists. A merge
+      pushes each new item after a membership scan, and a trim removes the
+      lowest-priority item one at a time, with three scans each. Trimming 2n
+      items to n takes 3–4 times longer with each doubling of n.
   - Its results on the hidden class are in that family's section.
