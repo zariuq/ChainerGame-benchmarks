@@ -5,7 +5,7 @@ what any reasoner reads: the statements of the public view, each case's observed
 cases. A root has no rule; as the probe worlds define it, a root is true with its base rate, stated as a rule from
 the case's ``Period`` fact. The adapter counts each root's base rate from the labels (Laplace) and states, for each
 asked case, one ground root rule per root with the current rate, and the case's ``Period`` fact. The library then
-answers exactly: trees by messages, other parts by BDDs on ProbMeTTa. A case is resolved once answered, so live
+answers exactly: trees by messages, other parts by bucket elimination. A case is resolved once answered, so live
 cases never pile up.
 """
 from __future__ import annotations
@@ -37,6 +37,9 @@ class CtvExactProbes:
     def begin(self, world, rates, history) -> None:
         # The library infers exactly from stated rates and learns none: a link whose rates the statements leave to
         # learning (masked in the public view, stated with the weak prior) is not something it can interpret.
+        if not hasattr(world, 'variables'):  # unknown dependence: premises by their marginals alone
+            raise ValueError('the statements give premises by their marginals and leave their dependence unknown, '
+                             'and this library needs a joint model with every rate stated')
         learned = getattr(world, 'learned', frozenset())
         unstated = [v.var for v in world.variables if v.kind == 'link' and (v.given is None or v.without is None)]
         if unstated:

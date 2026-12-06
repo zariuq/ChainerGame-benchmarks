@@ -183,18 +183,16 @@ benchmarks/cetta/backends`:
 | `pln_world_backend:PLNWorldEMClasses` | the same, positing a hidden class for each target |
 | `ctv_exact_backend:CtvExactBackend` | the exact library on SupplyNet, for `supplynet.cli` |
 
-They need CeTTa and two checkouts, named by the environment:
+They need CeTTa, and the PLN reasoners a checkout of PLN, named by the
+environment:
 
 - `CETTA`: the CeTTa binary (github.com/zariuq/CeTTa); without it, `cetta` on
   the `PATH`.
-- `PROBMETTA_DIR`: github.com/Habush/ProbMeTTa. The exact library builds on
-  its BDDs and `lib_prob`. When a session starts, `lib_prob.metta` is extended
-  with tabling and a memoized weighted model count (`metta/prob_tabling.metta`)
-  into `benchmarks/cetta/generated/`.
 - `PLN_DIR`: github.com/trueagi-io/PLN, for the PLN reasoners.
 
-They were checked with CeTTa `a9b3a811`, ProbMeTTa `0e8547c` and PLN
-`4405956`. There `tests/test_cetta_contestants.py` passes, and spot checks of
+The exact library is all MeTTa and needs nothing more. They were checked with
+CeTTa `a9b3a811` and PLN `4405956`. There `tests/test_cetta_contestants.py`
+passes, and spot checks of
 the results below agree: explaining away (the exact library, PLN, and PLN
 with the world model), the corners' sound and sharp intervals, and EM on the
 hidden class. Timings depend on the CeTTa build. For example:
@@ -203,6 +201,13 @@ hidden class. Timings depend on the CeTTa build. For example:
       --size s --seed 1 --rounds 20 --steps-per-query 16 \
       --backend-path benchmarks/cetta/backends \
       --backend-class pln_world_backend:PLNWorld
+
+On CeTTa `a9b3a811`, a session of the exact library can stop with
+`observation incomplete: capacity-exhausted`: a garbage collection inside
+CeTTa's evaluator fails. It happens at treewidth `w6` from about the eleventh
+round (so the library's `w6` runs below are 10 rounds long), and on SupplyNet
+with loops at size m in the first round. CeTTa `b11fb983` (branch
+`cetta-shared-opt-audit-20260807`) runs both through.
 
 `benchmarks/cetta/repros/` holds the measurements behind the costs reported
 for the exact library and for PLN, and `benchmarks/cetta/latent_contexts/`
@@ -1135,14 +1140,32 @@ PeTTaChainer master (rTreutlein/PeTTaChainer `33cca343`, on rTreutlein/PeTTa
 20 rounds per run at seeds 1 and 2 (written seed 1 / seed 2). Errors are to the
 exact posterior, with an unanswered query read as 0.5.
 
+Where its answers come from: PeTTaChainer master answers exactly when it
+admits a query's event graph, enumerating the joint states of the events the
+query depends on (`pettachainer/metta/prolog/event_graph.pl`). It admits the
+graph only when at most 12 of those events vary (4,096 joint states) and the
+search that collects it visits fewer than 256 statements. Otherwise it answers
+by chaining rules (inversion and revision) or from a population prior.
+Counting which path gave each answer at 16 steps per query:
+
+| run | event graph | rule chains | population prior or `unfounded` | unanswered | error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| explaining away, s, seed 1 | 22 | 0 | 0 | 0 | 0.026 |
+| explaining away, l, seed 2 | 0 | 18 | 6 | 12 | 0.067 |
+| treewidth, w3, seed 1 | 0 | 42 | 18 | 0 | 0.238 |
+
+In these runs its exact answers come from the event graph and its errors from
+the other paths.
+
 ### Explaining away
 
 - PeTTaChainer equals the learned oracle at sizes pair and s: 0.024 / 0.010
   and 0.026 / 0.046 at both budgets.
 - At m it errs by 0.139 / 0.163 at 4 steps and 0.095 / 0.041 at 16, where the
   learned oracle errs by 0.069 / 0.034. At l it errs by 0.168 / 0.159 and
-  0.105 / 0.067, against 0.040 / 0.010, and at seed 2 it leaves a third of the
-  `no-rival` queries unanswered.
+  0.105 / 0.067, against 0.040 / 0.010, and at seed 2 it leaves two thirds of
+  the `no-rival` queries unanswered at both budgets (12 of the 18; a third of
+  all 36 queries).
 - With nested compounds (seed 1, 16 steps) its error is 0.239 at s and 0.134
   at m, against 0.026 and 0.095 flat. It completes only a compound's top-level
   parts: with two causes and a leak stated as `(Or a (Or b c))`, the inner
@@ -1218,9 +1241,13 @@ away at size s, round for round. PeTTaChainer:
   evidence entries take it past 55,295.
 - At 10,000× loading the statements fails with `string_codes/2: Type error:
   character_code expected, found 55296`. Its evidence store packs entry ids
-  into strings as character codes, and 55,296 (0xD800, the first UTF-16
-  surrogate) is the first code a Prolog string cannot hold.
-  `examples/pettachainer_string_codes_repro.sh` runs that packing alone.
+  into strings as character codes. From 10.1.8 on, SWI-Prolog refuses the
+  UTF-16 surrogates 0xD800–0xDFFF as character codes on every platform, so
+  with these runs' 10.1.9 the 55,296th evidence entry is the first it cannot
+  pack. Earlier releases, the stable 10.0.2 included, refuse the surrogates
+  only on Windows; elsewhere the first code they refuse is 1,114,112, past the
+  last Unicode code point. `examples/pettachainer_string_codes_repro.sh` runs
+  that packing alone on a given `swipl`.
 
 ### Budget allocation by decision value
 
@@ -1368,34 +1395,37 @@ the exact model comparison errs by 0.438 / 0.190, 0.249 / 0.180 and 0.179 /
 ### A treewidth ladder
 
 Seeds 1 / 2: 20 rounds up to `w6` where a run finished in time, 10 rounds
-above. Each run had a 30-minute limit; above the width where a run ran out,
-the engine was not run. Error to the exact posterior, and milliseconds per
-query:
+above (and the MeTTa library's at `w6`, see the reasoners run by CeTTa). Each
+run had a 30-minute limit; above the width where a run ran out, the engine was
+not run. Error to the exact posterior, and milliseconds per query:
 
 | width | ProbLog | MeTTa library | Lean factor engine | PeTTaChainer |
 |---|---|---|---|---|
-| 2 | 0.007 / 0.013, 10–14 | 0.007 / 0.013, 11 | 0.007 / 0.013, 135–139 | 0.007 / 0.013, 152–165 |
-| 3 | 0.022 / 0.004, 11 | same, 32 | same, 96–99 | 0.238 / 0.207, 250–263 |
-| 4 | 0.019 / 0.005, 18 | same, 126–134 | 0.019 / 0.008, 108–118 | 0.188 / 0.171, 156–192 |
-| 5 | 0.010 / 0.021, 62–83 | same, 998–1,467 | same, 140–188 | 0.222 / 0.201, 95–107 |
-| 6 | 0.014 / 0.024, 555–1,116 | 0.017, 16,396 (seed 2: out of time) | 0.017 / 0.024, 467–656 | 0.215 / 0.292, 95–105 |
-| 8 | none answered | out of time | 0.020 / 0.010, 8,198–8,903 | 0.150 / 0.195, 115–125 |
-| 10 | none answered | out of time | out of time | crashes |
+| 2 | 0.007 / 0.013, 10–14 | 0.007 / 0.013, 3 | 0.007 / 0.013, 135–139 | 0.007 / 0.013, 152–165 |
+| 3 | 0.022 / 0.004, 11 | same, 6–7 | same, 96–99 | 0.238 / 0.207, 250–263 |
+| 4 | 0.019 / 0.005, 18 | same, 9 | 0.019 / 0.008, 108–118 | 0.188 / 0.171, 156–192 |
+| 5 | 0.010 / 0.021, 62–83 | same, 12 | same, 140–188 | 0.222 / 0.201, 95–107 |
+| 6 | 0.014 / 0.024, 555–1,116 | 0.017 / 0.024, 18–23 | 0.017 / 0.024, 467–656 | 0.215 / 0.292, 95–105 |
+| 8 | none answered | 0.020 / 0.010, 45–54 | 0.020 / 0.010, 8,198–8,903 | 0.150 / 0.195, 115–125 |
+| 10 | none answered | 0.027 / 0.036, 196–199 | out of time | crashes |
 
-- **The exact engines are exact while they answer.** Their cost grows about
-  tenfold every two rungs.
-  - ProbLog is the fastest up to `w6`. From `w8` its knowledge compilation
-    takes longer than its 60 s per case, and it answers nothing.
-  - The MeTTa library's BDD route grows fastest: 16 s per query at `w6`, and
-    no case within 30 minutes at `w8`. Its later version, which grows its
-    graph from the queries, runs `w2` to `w5` at 0.9–1.4 times these speeds,
-    with the same answers: a grid is one connected part, so nothing is left
-    out.
-  - The Lean factor engine reaches furthest: exact at `w8` in 8–9 s per
-    query, out of time at `w10`.
+- **The exact engines are exact while they answer.**
+  - The MeTTa library, by bucket elimination, is the fastest at every width
+    and the only one to answer `w10`. Its time per query grows about 1.7
+    times a rung, from 3 ms at `w2` to 0.2 s at `w10`. Its largest bucket
+    holds 7 variables at `w6`, 10 at `w8` and 14 at `w10` (the width plus one
+    is the least possible), and the passes' cost grows as two to that size.
+    Its earlier BDD route took 16 s per query at `w6` and answered no case
+    within 30 minutes at `w8`.
+  - ProbLog's cost grows about tenfold every two rungs. From `w8` its
+    knowledge compilation takes longer than its 60 s per case, and it answers
+    nothing.
+  - The Lean factor engine is exact at `w8` in 8–9 s per query, and out of
+    time at `w10`.
 - **PeTTaChainer's time stays flat (0.1–0.26 s per query), because it is not
   exact.** It is exact at `w2`, and from `w3` it errs by 0.15–0.29. At `w10`
-  it crashes with the error it shows on lures at 1,000×.
+  it crashes with the `string_codes` error it shows on lures with far chains
+  at 1,000× (on SWI-Prolog 10.1.8 and later; see the lures results).
 - **PLN answers 65% of the queries at `w2` for seed 1 and none for seed 2.**
   From `w3` to `w6` it answers nothing, while spending 12–20 s per query.
   - At `w3`, the first 16 steps of a round take 0.13 s. Each cell is
@@ -1405,8 +1435,9 @@ query:
     on, each step trims the queue one sentence at a time, and every trim
     rescans the whole queue: step 24 takes 12.5 s, and the round's remaining
     work 46 s.
-- **PLN learning with the MeTTa library answering** follows the library: exact
-  (0.006–0.020) and as costly, 20 s per query at `w6`.
+- **PLN learning with the MeTTa library answering** follows the library. It
+  stays within 0.002–0.012 of the learned oracle at every width, in 3 ms per
+  query at `w2`, 21–26 ms at `w6` and 0.23–0.27 s at `w10`.
 
 ### Regime change
 
@@ -1538,7 +1569,7 @@ Late evidence, size m:
 
 | engine | ≤ 30 ms | ≤ 100 ms | ≤ 300 ms | ≤ 1 s | ≤ 30 s |
 |---|---|---|---|---|---|
-| MeTTa library (exact) | — | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) |
+| MeTTa library (exact) | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) |
 | ProbLog (exact) | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) |
 | Lean factor engine (exact) | — | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) |
 | Lean path bounds | — | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) | 0.001 (1.00) |
@@ -1546,7 +1577,7 @@ Late evidence, size m:
 | PLN | 0.460 (0.00) | 0.490 (0.33) | 0.490 (0.33) | 0.490 (0.33) | 0.547 (0.86) |
 
 - **The exact engines** reach the learned-model reference within 30 ms
-  (ProbLog; the MeTTa library at s) to 300 ms (the Lean engine at s).
+  (ProbLog and the MeTTa library) to 300 ms (the Lean engine at s).
 - **PeTTaChainer** reaches it within 300 ms on late evidence and about 1 s on
   explaining away at m. At s it is there within 30 ms on both.
 - **PLN's error rises with its budget.**
@@ -1605,8 +1636,8 @@ like any reasoner:
   Lean; not part of this repository). Each declared head needs one two-sided
   mechanism, and roots get Laplace estimates from the labelled cases.
 - **An exact CTV library written in MeTTa and run by CeTTa**
-  (`ctv_probes_backend:CtvExactProbes`). It uses messages on trees and BDDs
-  elsewhere. Its adapter states each root as a rule from the case's `Period`
+  (`ctv_probes_backend:CtvExactProbes`). It uses messages on trees and bucket
+  elimination elsewhere. Its adapter states each root as a rule from the case's `Period`
   fact, at its Laplace rate.
 
 Both learn the roots as the learned oracle does, so where they apply they
@@ -1634,8 +1665,8 @@ family it reads, to three decimals: explaining away, interventions, late and
 shared evidence, decisions (regret 0.000–0.001), probing (regret 0), lures at
 10× and 100×, and the floor on concepts.
 
-- **Speed:** it answers in 1–32 ms per query, against 60–130 for the Lean
-  engine. On lures it takes 9–13 ms at 10×, 73–78 ms at 100× and 1.3 s at
+- **Speed:** it answers in 0.4–17 ms per query, against 60–130 for the Lean
+  engine. On lures it takes 8–9 ms at 10×, 56–62 ms at 100× and 0.7–0.9 s at
   1,000×, against the Lean engine's 1.0 s at 100×. It stays exact at every
   factor.
 - **Costs the probes found,** all in the library, each shown by a size sweep
@@ -1656,9 +1687,23 @@ shared evidence, decisions (regret 0.000–0.001), probing (regret 0), lures at
     73–78 ms, and probing from 316–340 ms to 3 ms. The rest of that time at
     1,000× goes to the dead ends: never shown, so barren, but hanging off the
     core's own causes and so in the query's part.
+  - It used to compile each part that is not a tree to BDDs on ProbMeTTa,
+    whose cost grew fastest on the treewidth ladder: 16 s per query at `w6`,
+    and no case within 30 minutes at `w8`. Now it solves such a part by bucket
+    elimination over the part's bucket tree, in MeTTa, with no other library.
+    Its answers equal the BDD route's to 9e-16 on every family above. Over 20
+    rounds it is 1.2–5.7 times faster (decisions at m: 2.4 s to 0.4 s; late
+    evidence at m: 1.2 s to 0.3 s), also on families whose parts are all trees
+    (concepts, latent), and within 15% on lures. On the instrument family it is
+    0.1–0.2 s slower: each round's part there is small (20–25 variables), and
+    its cost is the elimination's fixed cost per variable.
 - **Same limits:** it does not learn rates from instances, and reads no soft
   premises, so regime change, unidentified effects and unknown dependence are
-  outside it. Its adapter declines statements that leave a rate to learning.
+  outside it. Its adapter declines statements that leave a rate to learning,
+  or premises whose dependence is unknown.
+- **Cycles:** a part whose statements derive one another in a cycle gets no
+  answer, since a table per statement does not give the least model of rules
+  that derive each other. No family here has one.
 - **A bug the probes found:** an `Or` antecedent contributed no edges to its
   dependency graph, so explaining away left the causes at their priors.
   Validated before only on rules without `Or`, it now takes each disjunct's
@@ -1689,7 +1734,7 @@ weak prior. The other rules keep their stated rates. 20 rounds, seeds 1 / 2.
 
   The evidence includes the lures' shown effects, so it grounds their
   components as well. The MeTTa library grows its graph from the queries
-  alone, so it reaches no lure: 73–78 ms at 100× and 1.3 s at 1,000×.
+  alone, so it reaches no lure: 56–62 ms at 100× and 0.7–0.9 s at 1,000×.
 - **Regime change.** Counting over the whole history, it errs as the counts
   control does: 0.152–0.288.
 - **Concepts and the hidden class.** No rule is stated, so it answers each

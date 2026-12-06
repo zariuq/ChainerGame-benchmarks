@@ -3,8 +3,8 @@
 A reasoner for the probe harness (``--backend-class ctv_phases:CtvPhases --backend-path ../backends --backend-path <this directory>``) that
 answers exactly as ``CtvExactProbes`` does, but runs the steps of ``ctv-round`` as separate calls and writes one JSON
 line per round to stderr: each phase's seconds, and the graph's size (nodes, edges, parts, joins, the largest part).
-With PHASE_DETAIL set and one BDD part, also the inversions of the part's visit order and the answer step split
-into its parts (each step then runs twice, so the round's total is not ctv-round's time).
+With PHASE_DETAIL set and one part that is not a tree, also the inversions of the part's visit order and the
+elimination split into its steps (each step then runs twice, so the round's total is not ctv-round's time).
 """
 from __future__ import annotations
 
@@ -37,10 +37,10 @@ class CtvPhases(CtvExactProbes):
         started = time.perf_counter()
         _, more, sizes = ctv_round_phases.run(self.session, f"({queries})", answer=False)
         phases.update(more)
-        if sizes["bdd_parts"] == 1 and os.environ.get("PHASE_DETAIL"):
+        if sizes["loop_parts"] == 1 and os.environ.get("PHASE_DETAIL"):
             sizes["visits"], sizes["inversions"] = ctv_round_phases.order_inversions(self.session)
-            sizes["detail"] = ctv_round_phases.answer_detail(self.session, f'({" ".join(keys[0])})')
-            self.session.call("(remove-all &g)")  # the detail stored its own atoms; rebuild the round as ctv-round does
+            sizes["detail"] = ctv_round_phases.answer_detail(self.session)
+            self.session.call("(ctv-reset!)")  # the detail stored its own atoms; rebuild the round as ctv-round does
             ctv_round_phases.run(self.session, f"({queries})", answer=False)
         reply, phases["answer"] = ctv_round_phases.answer(self.session, f"({queries})")
         total = time.perf_counter() - started

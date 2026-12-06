@@ -971,3 +971,14 @@ posterior:
   seed 1 with 16 steps (0.061 against 0.082).
 - At 16 steps its time per query grows from 81–162 ms on the published worlds
   to 372–415 ms, and at m its peak memory from 1.1 GB to 1.6–2.1 GB.
+
+The exact CTV library run by CeTTa (`ctv_exact_backend:CtvExactBackend`; see
+the reasoners run by CeTTa in `probes.md`) solves each looped part by bucket
+elimination. It answers every key, and its mean error to the exact posterior,
+which the reference computes by forward-backward over the joint states, is
+below 6e-17:
+- at s, over 5 rounds on CeTTa `a9b3a811`, in 11–14 ms per query (3.4–3.5 on
+  the published worlds);
+- at m, whose first round stops on `a9b3a811` (see `probes.md`), over 10
+  rounds on CeTTa `b11fb983`, in 171–201 ms per query (75–78 on the published
+  worlds).

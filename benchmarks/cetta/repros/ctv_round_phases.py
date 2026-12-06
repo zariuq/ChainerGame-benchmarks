@@ -1,6 +1,6 @@
 """ctv-round of the exact CTV library, run phase by phase in a CeTTa session, with each phase's seconds and the
 graph's size: the graph grown from the queries, the walk, the merge of joined parts, the kinds of the queried
-parts, the program installed for them, and the answers. Used by the repros; needs only the library and a session."""
+parts, and the answers. Used by the repros; needs only the library and a session."""
 from __future__ import annotations
 
 import os
@@ -11,17 +11,21 @@ NUMBER = re.compile(r"-?[0-9]+")
 
 HELPERS = r"""
 (= (phase-parts) (collapse (match &g (visit $part $i $part) $part)))
-(= (phase-kinds $parts) (collapse (let $part (superpose $parts) (if (tree-part? $part) ($part tree) ($part bdd)))))
-(= (phase-bdd? $kinds) (if (== (collapse (let ($part bdd) (superpose $kinds) $part)) ()) False True))
+(= (phase-part-order $part) (collapse (match &g (visit $part $i $x) ($i $x))))
+(= (phase-kinds $parts) (collapse (let $part (superpose $parts) (if (tree-part? $part) ($part tree) ($part loop)))))
 (= (phase-answers $kinds $queries)
    (collapse (let ($part $kind) (superpose $kinds)
-      (let $answers (if (== $kind tree) (tree-answers $part $queries) (answer-part $part $queries)) (superpose $answers)))))
+      (let* (($qs (part-queries $part))
+             ($answers (if (== $kind tree) (tree-answers $part $qs) (loop-answers $part $qs))))
+         (superpose $answers)))))
 (= (phase-count-nodes) (length (collapse (match &g (node $x) $x))))
 (= (phase-count-edges) (length (collapse (match &g (edge $x $y) $x))))
 (= (phase-count-joins) (length (collapse (match &g (joined $a $b) $a))))
 (= (phase-count-kb) (length (collapse (match &kb $x $x))))
-(= (phase-largest $parts) (phase-max (collapse (let $p (superpose $parts) (length (part-order $p)))) 0))
+(= (phase-largest $parts) (phase-max (collapse (let $p (superpose $parts) (length (phase-part-order $p)))) 0))
 (= (phase-max $xs $m) (if (== $xs ()) $m (phase-max (cdr-atom $xs) (if (> (car-atom $xs) $m) (car-atom $xs) $m))))
+(= (phase-loop-part) (once (match &g (phase-kinds-of $k) (let ($p loop) (superpose $k) $p))))
+(= (phase-largest-bucket) (phase-max (collapse (match &ve (parent $i $j) (size-atom (scope-union (bucket-tables $i none))))) 0))
 """
 
 
@@ -66,22 +70,20 @@ def run(session, queries: str, answer: bool = True) -> tuple[str, dict, dict]:
              "edges": _number(session, "(phase-count-edges)"), "joins": _number(session, "(phase-count-joins)")}
     timed("kinds", f"(let $k (phase-kinds (queried-parts {queries})) (add-atom &g (phase-kinds-of $k)))")
     kinds = session.call("(match &g (phase-kinds-of $k) $k)")
-    sizes["parts"] = kinds.count(" tree)") + kinds.count(" bdd)")
-    sizes["bdd_parts"] = kinds.count(" bdd)")
+    sizes["parts"] = kinds.count(" tree)") + kinds.count(" loop)")
+    sizes["loop_parts"] = kinds.count(" loop)")
     sizes["largest_part"] = _number(session, "(phase-largest (phase-parts))")
-    if sizes["bdd_parts"]:
-        timed("facts", "(install-facts!)")
-        timed("rules", "(install-rules!)")
     if not answer:
         return "", phases, sizes
     reply = timed("answer", f"(match &g (phase-kinds-of $k) (phase-answers $k {queries}))")
     return reply, phases, sizes
 
 
-def answer_detail(session, query: str) -> dict:
-    """The steps of answer-part for a round with one BDD part, after ``run`` built the graph and installed the
-    program, each timed: the walk-order sort, priming each node's BDD in that order, the evidence's BDD, its
-    weighted model count, and the query's. Also the BDD store's node count and the apply cache's size."""
+def answer_detail(session) -> dict:
+    """The steps of loop-answers for a round with one part that is not a tree, after ``run`` built the graph and found
+    the parts, each timed: the relevant nodes, the check for a cycle, the evidence, the graph's links and degrees,
+    the elimination order, the nodes' tables, the pass up, the pass down and the answers. Also the relevant nodes,
+    the variables, and the largest bucket's number of variables, on which the passes' cost grows as two to it."""
     phases: dict = {}
 
     def timed(name: str, source: str) -> str:
@@ -90,14 +92,23 @@ def answer_detail(session, query: str) -> dict:
         phases[name] = round(time.perf_counter() - started, 4)
         return reply
 
-    timed("order", "(let* (($p (car-atom (phase-parts))) ($o (seconds-of (by-index (part-order $p))))) (add-atom &g (phase-order $o)))")
-    timed("prime", "(match &g (phase-order $o) (prime $o))")
-    phases["bdd_nodes_after_prime"] = _number(session, "(length (collapse (match &bdd (bdd-node $i $v $l $h) $i)))")
-    timed("evidence", "(match &g (phase-order $o) (let $e (?prob-bdd-ev (evidence-of $o)) (add-atom &g (phase-ev $e))))")
-    phases["bdd_nodes_after_evidence"] = _number(session, "(length (collapse (match &bdd (bdd-node $i $v $l $h) $i)))")
-    phases["apply_cache"] = _number(session, "(length (collapse (match &apply-cache (cached $op $f $g $r) $r)))")
-    timed("wmc_evidence", "(match &g (phase-ev $e) (wmc-log $e))")
-    timed("query", f"(match &g (phase-ev $e) (let $q (?prob-bdd {query}) (wmc-log (apply-bdd bdd-and $q $e))))")
+    part = "(phase-loop-part)"
+    timed("relevant", f"(let* (($p {part}) ($n (relevant-order $p (part-queries $p)))) (add-atom &g (phase-nodes $n)))")
+    acyclic = timed("acyclic", "(match &g (phase-nodes $n) (acyclic? $n))")
+    phases["relevant_nodes"] = _number(session, "(match &g (phase-nodes $n) (size-atom $n))")
+    if "true" not in acyclic.lower():
+        return phases
+    timed("evidence", "(match &g (phase-nodes $n) (let* (($_ (remove-atom &g impossible)) ($_ (clear-space! &ve)) "
+                      "($_ (mark-evidence! $n)) ($v (unobserved $n))) (add-atom &g (phase-vars $v))))")
+    timed("links", "(match &g (phase-nodes $n) (match &g (phase-vars $v) (let $_ (link-families! $n) (set-degrees! $v))))")
+    phases["variables"] = _number(session, "(match &g (phase-vars $v) (size-atom $v))")
+    timed("order", "(match &g (phase-vars $v) (order! 0 (size-atom $v)))")
+    timed("tables", "(match &g (phase-nodes $n) (node-tables! $n))")
+    timed("up", "(match &g (phase-vars $v) (up! 0 (size-atom $v)))")
+    phases["largest_bucket"] = _number(session, "(phase-largest-bucket)")
+    timed("down", f"(match &g (phase-vars $v) (let* (($p {part}) ($_ (collapse (let $q (superpose (part-queries $p)) "
+                  "(case (observed-value $q) ((none (want! (rank-of $q))) ($x done))))))) (down! (- (size-atom $v) 1))))")
+    timed("answers", f"(let $p {part} (collapse (let $q (superpose (part-queries $p)) ($q (query-posterior $q)))))")
     return phases
 
 
@@ -119,7 +130,7 @@ def inversions(xs: list[int]) -> int:
 
 def order_inversions(session) -> tuple[int, int]:
     """The first part's (visit part i x) atoms in the order a match returns them: (their number, its inversions)."""
-    idx = [int(x) for x in re.findall(r"\((\d+) \(", session.call("(part-order (car-atom (phase-parts)))"))]
+    idx = [int(x) for x in re.findall(r"\((\d+) \(", session.call("(phase-part-order (car-atom (phase-parts)))"))]
     return len(idx), inversions(idx)
 
 

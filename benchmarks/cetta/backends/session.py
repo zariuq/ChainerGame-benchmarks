@@ -1,9 +1,8 @@
 """A CeTTa session (../metta/serve.metta): one call per input line, one (serve-reply ...) line back.
 
-The reasoners in this directory need three things from outside this repository, found through the environment:
+The reasoners in this directory need two things from outside this repository, found through the environment:
 
 - ``CETTA``: the CeTTa binary (default: ``cetta`` on the PATH);
-- ``PROBMETTA_DIR``: a checkout of github.com/Habush/ProbMeTTa, for the exact CTV library;
 - ``PLN_DIR``: a checkout of github.com/trueagi-io/PLN, for the PLN reasoners.
 """
 from __future__ import annotations
@@ -11,7 +10,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parent.parent
@@ -38,29 +36,8 @@ def lib_pln() -> str:
 
 
 def exact_library() -> list[str]:
-    """The exact CTV library's imports, in order: ProbMeTTa's BDDs, its lib_prob with tabling, the library.
-
-    The tabled lib_prob is generated from the checkout's lib_prob.metta: the session imports lib_bdd itself, the
-    checkout's general prob-goal becomes prob-goal-raw, and ../metta/prob_tabling.metta follows, whose prob-goal
-    tables ground goals and proves them with prob-goal-raw."""
-    probmetta = _checkout('PROBMETTA_DIR', 'a checkout of github.com/Habush/ProbMeTTa', 'lib_prob.metta')
-    text = (probmetta / 'lib_prob.metta').read_text()
-    for old, new in (('!(import! &self (library lib_bdd))', ';; lib_bdd is imported before this file'),
-                     ('(= (prob-goal $goal $trace)', '(= (prob-goal-raw $goal $trace)')):
-        if text.count(old) != 1:
-            raise RuntimeError(f'{probmetta / "lib_prob.metta"} does not hold {old!r} exactly once: '
-                               'it differs from the ProbMeTTa this library was written for')
-        text = text.replace(old, new)
-    text = text.rstrip('\n') + '\n\n' + (WORKSPACE / 'metta' / 'prob_tabling.metta').read_text()
-    generated = WORKSPACE / 'generated'
-    generated.mkdir(exist_ok=True)
-    target = generated / 'lib_prob_tabled.metta'
-    if not target.is_file() or target.read_text() != text:
-        # several sessions may start at once (one per corner): write whole, then rename
-        with tempfile.NamedTemporaryFile('w', dir=generated, suffix='.tmp', delete=False) as out:
-            out.write(text)
-        os.replace(out.name, target)
-    return [str(probmetta / 'lib_bdd'), str(target.with_suffix('')), str(WORKSPACE / 'metta' / 'ctv_exact')]
+    """The exact CTV library's imports: the library itself, all MeTTa."""
+    return [str(WORKSPACE / 'metta' / 'ctv_exact')]
 
 
 class CettaSession:
